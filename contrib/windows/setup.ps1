@@ -122,7 +122,7 @@ function Show-Usage {
 
 不带参数时会显示这个菜单并等待输入。也可以直接执行 setup.cmd 3。
 
-其它命令: all deps build db config extract run start stop status
+其它命令: all deps build db config extract run start stop status check
 
 选项:
   --reset   删除并重新导入数据库（也可设 RESET_DB=1）
@@ -934,6 +934,100 @@ function Cmd-Status {
     }
 }
 
+function Try-MysqlScalar([string]$Sql, [string]$Database = '') {
+    $exe = $script:MysqlExe
+    $callArgs = @('--protocol=TCP', '-h', '127.0.0.1', '-P', $MYSQL_PORT,
+                  '--batch', '--skip-column-names') + $script:MysqlArgs
+    if ($Database) { $callArgs += $Database }
+    $callArgs += @('-e', $Sql)
+    $output = Invoke-Native { & $exe @callArgs 2>$null }
+    if ($LASTEXITCODE -ne 0) { return $null }
+    return (($output | Out-String).Trim())
+}
+
+function Count-Files([string]$Path, [string]$Filter) {
+    if (-not (Test-Path $Path)) { return 0 }
+    return @(Get-ChildItem $Path -Filter $Filter -Recurse -File -ErrorAction SilentlyContinue).Count
+}
+
+function Report-Item([string]$Name, [bool]$Ok, [string]$Detail = '') {
+    if ($Ok) {
+        Write-Host ("  [OK]   {0,-18} {1}" -f $Name, $Detail) -ForegroundColor Green
+    } else {
+        Write-Host ("  [缺]   {0,-18} {1}" -f $Name, $Detail) -ForegroundColor Yellow
+    }
+}
+
+function Cmd-Check {
+    Step "环境"
+    Write-Host "  PowerShell : $($PSVersionTable.PSVersion)  (需要 5.1+)"
+    $cmake = Find-Cmake
+    $cmakeVer = ''
+    if ($cmake) {
+        $verOut = Invoke-Native { & $cmake --version 2>$null } | Select-Object -First 1
+        $cmakeVer = "$verOut  ($cmake)"
+    }
+    Report-Item 'cmake' ([bool]$cmake) $cmakeVer
+    $git = Get-Command git.exe -ErrorAction SilentlyContinue
+    Report-Item 'git' ([bool]$git) $(if ($git) { $git.Source })
+    Report-Item 'winget' ([bool](Get-Winget)) ''
+    $vswhere = Find-Vswhere
+    $vsInfo = ''
+    if ($vswhere) {
+        $vsName = Invoke-Native { & $vswhere -latest -products * -property displayName 2>$null }
+        $vsVer = Invoke-Native { & $vswhere -latest -products * -property catalog_productDisplayVersion 2>$null }
+        $vsInfo = "$vsName $vsVer"
+    }
+    Report-Item 'Visual Studio' ([bool]$vsInfo) $vsInfo
+    $gen = Get-VSGenerator
+    Report-Item 'CMake 生成器' ([bool]$gen) $(if ($gen) { "$gen -A $ARCH" } else { '未检测到' })
+    Report-Item 'mysql 客户端' ([bool](Find-MysqlExe)) "$(Find-MysqlExe)"
+    Report-Item 'mysqld 服务端' ([bool](Find-MysqldExe)) "$(Find-MysqldExe)"
+
+    Step "数据库"
+    $services = Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'mysql|mariadb' }
+    if ($services) {
+        foreach ($s in $services) { Write-Host "  服务     : $($s.Name) - $($s.Status)" }
+    } else {
+        Write-Host "  服务     : 没有 mysql/mariadb Windows 服务（mysqld 可能是脚本直启的进程）"
+    }
+    Report-Item "端口 $MYSQL_PORT" (Test-PortOpen ([int]$MYSQL_PORT)) ''
+    if (Test-PortOpen ([int]$MYSQL_PORT)) {
+        if (Find-MysqlAuth) {
+            Write-Host "  登录     : OK（$($script:MysqlArgs[1])）"
+            $creatures = Try-MysqlScalar "SELECT COUNT(*) FROM mangos.creature"
+            Report-Item 'mangos.creature' ($creatures -match '^\d+$' -and [int]$creatures -gt 0) "$creatures 行"
+            $realm = Try-MysqlScalar "SELECT CONCAT(name,' ',address,':',port,' builds=',realmbuilds) FROM realmd.realmlist LIMIT 1"
+            Report-Item 'realmlist' ([bool]$realm) "$realm"
+        } else {
+            Report-Item '登录' $false '认证失败，检查 MYSQL_ROOT_PASSWORD'
+        }
+    }
+
+    Step "安装产物（$PREFIX）"
+    Report-Item 'realmd.exe'    (Test-Path "$PREFIX\realmd.exe")
+    Report-Item 'mangosd.exe'   (Test-Path "$PREFIX\mangosd.exe")
+    Report-Item 'realmd.conf'   (Test-Path "$PREFIX\realmd.conf")
+    Report-Item 'mangosd.conf'  (Test-Path "$PREFIX\mangosd.conf")
+    Report-Item '提取工具'      (Test-Path "$PREFIX\Extractors\MapExtractor.exe") 'Extractors\*'
+    $dbcCount = Count-Files "$DATA_DIR\$CLIENT_BUILD\dbc" '*.dbc'
+    Report-Item "dbc ($CLIENT_BUILD)" ($dbcCount -gt 0) "$dbcCount 个"
+    $mapCount = Count-Files "$DATA_DIR\maps" '*.map'
+    Report-Item 'maps' ($mapCount -gt 0) "$mapCount 个"
+    $vmapCount = Count-Files "$DATA_DIR\vmaps" '*'
+    Report-Item 'vmaps' ($vmapCount -gt 0) "$vmapCount 个"
+    $mmapCount = Count-Files "$DATA_DIR\mmaps" '*.mmap'
+    Report-Item 'mmaps' ($mmapCount -gt 0) "$mmapCount 个"
+
+    Step "服务状态"
+    $realmdUp = Test-ServerRunning "$RUN_DIR\realmd.pid"
+    $mangosdUp = Test-ServerRunning "$RUN_DIR\mangosd.pid"
+    $realmdPid = if ($realmdUp) { " pid $((Get-Content "$RUN_DIR\realmd.pid" -Raw).Trim())" } else { '' }
+    $mangosdPid = if ($mangosdUp) { " pid $((Get-Content "$RUN_DIR\mangosd.pid" -Raw).Trim())" } else { '' }
+    Report-Item 'realmd' $realmdUp "$realmdPid  端口 $LOGIN_PORT $(if (Test-PortOpen ([int]$LOGIN_PORT)) {'监听中'} else {'未监听'})"
+    Report-Item 'mangosd' $mangosdUp "$mangosdPid  端口 $WORLD_PORT $(if (Test-PortOpen ([int]$WORLD_PORT)) {'监听中'} else {'未监听'})"
+}
+
 function Cmd-All {
     Cmd-Deps
     Cmd-Build
@@ -993,6 +1087,7 @@ function Main {
         'start'   { Cmd-Start }
         'stop'    { Cmd-Stop }
         'status'  { Cmd-Status }
+        { $_ -in 'check','doctor' } { Cmd-Check }
         { $_ -in 'help','-h','--help' } { Show-Usage }
         ''        { Die "请输入 1-5。" }
         default   { Die "未知命令: $command。请输入 1-5。" }
