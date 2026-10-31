@@ -634,6 +634,13 @@ add_library(game STATIC
   ${game_SRCS}
 )
 mangos_target_flags(game)
+
+# M425/Gossip.cpp contains UTF-8 string literals; read sources as UTF-8 so
+# MSVC does not depend on the system codepage. Must be target-wide so the
+# precompiled header is built with the same charset options.
+if(MSVC)
+  target_compile_options(game PRIVATE /utf-8)
+endif()
 if(GAME_EXTRA_CXX_FLAGS)
   target_compile_options(game PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${GAME_EXTRA_CXX_FLAGS}>)
 endif()

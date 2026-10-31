@@ -25,7 +25,12 @@
 #include "Database/DatabaseEnv.h"
 #include "Policies/SingletonImp.h"
 #include <cstring>
+#ifdef _MSC_VER
+#include <string.h>
+#define strcasecmp _stricmp
+#else
 #include <strings.h>
+#endif
 
 INSTANTIATE_SINGLETON_1(M425::AutomatManager);
 
