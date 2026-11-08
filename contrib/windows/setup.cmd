@@ -7,7 +7,7 @@ rem   contrib\windows\setup.cmd 1|2|3|4|5
 rem   contrib\windows\setup.cmd deps|build|db|config|extract|run|start|stop|status
 rem
 rem Example (with client data extraction):
-rem   set WOW_CLIENT=C:\Games\WoW-1.12 && contrib\windows\setup.cmd extract
+rem   set WOW_CLIENT=D:\baidudownload\wow112 && contrib\windows\setup.cmd extract
 
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1" %*
 exit /b %ERRORLEVEL%

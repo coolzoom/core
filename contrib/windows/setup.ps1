@@ -31,6 +31,11 @@
 #   MYSQL_ROOT_PASSWORD
 #                     local root password (default: root)
 #   MYSQL_CLIENT      full path of mysql.exe (optional, auto-detected)
+#   DB_PREFIX         database name prefix, e.g. vmangos_ (default: auto-detect;
+#                     when the default realmd/mangos/characters/logs are already
+#                     used by another server, vmangos_* names are picked)
+#   DB_REALMD DB_MANGOS DB_CHARACTERS DB_LOGS
+#                     override individual database names
 #   LOGIN_PORT        realmd listen port (default: 3724)
 #   WORLD_PORT        mangosd and realmlist port (default: 8085)
 #   REALM_NAME        realm name (default: VMaNGOS)
@@ -122,7 +127,10 @@ function Show-Usage {
 
 不带参数时会显示这个菜单并等待输入。也可以直接执行 setup.cmd 3。
 
-其它命令: all deps build db config extract run start stop status check
+其它命令: all deps build db config extract run start stop restart status check
+
+  stop [realmd|mangosd]     停止指定服务端（不带参数=全部停止）
+  restart [realmd|mangosd]  重启指定服务端（不带参数=全部重启）
 
 选项:
   --reset   删除并重新导入数据库（也可设 RESET_DB=1）
@@ -140,7 +148,23 @@ function Show-Usage {
 "@
 }
 
+function Get-ServerStatusText {
+    $realmd = if (Test-ServerRunning "$RUN_DIR\realmd.pid") {
+        $pidT = (Get-Content "$RUN_DIR\realmd.pid" -Raw).Trim()
+        $port = if (Test-PortOpen ([int]$LOGIN_PORT)) { '监听中' } else { '端口未监听' }
+        "realmd 运行中(pid $pidT, $port)"
+    } else { 'realmd 未运行' }
+    $mangosd = if (Test-ServerRunning "$RUN_DIR\mangosd.pid") {
+        $pidT = (Get-Content "$RUN_DIR\mangosd.pid" -Raw).Trim()
+        $port = if (Test-PortOpen ([int]$WORLD_PORT)) { '监听中' } else { '端口未监听' }
+        "mangosd 运行中(pid $pidT, $port)"
+    } else { 'mangosd 未运行' }
+    return "$realmd | $mangosd"
+}
+
 function Show-Menu {
+    Write-Host ""
+    Write-Host "当前状态: $(Get-ServerStatusText)" -ForegroundColor Cyan
     @"
 请选择要执行的步骤:
 
@@ -148,7 +172,15 @@ function Show-Menu {
   2  编译
   3  导入数据库
   4  写配置
-  5  启动服务器
+  5  启动服务器（前台控制台）
+  e  提取客户端数据 dbc/maps/vmaps/mmaps（extract）
+
+  6  后台启动服务端（start）
+  7  重启服务端（restart）
+  8  停止服务端（stop）
+  9  完整状态检测（check）
+
+  也可以直接输入命令，例如: stop realmd / restart mangosd
 
 "@
 }
@@ -512,24 +544,91 @@ function Get-WorldDump {
     return $mangos.Directory.FullName
 }
 
-function Convert-CharacterTables {
-    $names = Invoke-MysqlScalar "SELECT table_name FROM information_schema.tables WHERE table_schema='characters' AND engine='MyISAM' ORDER BY table_name"
+function Convert-CharacterTables([string]$Schema = 'characters') {
+    $names = Invoke-MysqlScalar "SELECT table_name FROM information_schema.tables WHERE table_schema='$Schema' AND engine='MyISAM' ORDER BY table_name"
     if (-not $names) { return }
-    Step "将 characters 的 MyISAM 表改为 InnoDB"
+    Step "将 $Schema 的 MyISAM 表改为 InnoDB"
     foreach ($name in ($names -split "`n")) {
         $name = $name.Trim()
         if (-not $name) { continue }
-        Invoke-Mysql "ALTER TABLE ``characters``.``$name`` ENGINE=InnoDB ROW_FORMAT=DYNAMIC" | Out-Null
+        Invoke-Mysql "ALTER TABLE ``$Schema``.``$name`` ENGINE=InnoDB ROW_FORMAT=DYNAMIC" | Out-Null
+    }
+}
+
+# 解析本实例使用的四个数据库名。
+# 优先级: DB_PREFIX / DB_* 环境变量 > PREFIX\dbnames.conf 状态文件 > 自动探测。
+# 自动探测: 默认库 mangos 里已有数据 = 被别的服务端占用 -> 用 vmangos_/vmangos2_/... 前缀。
+function Get-DbNames {
+    if ($env:DB_PREFIX -or $env:DB_REALMD -or $env:DB_MANGOS -or $env:DB_CHARACTERS -or $env:DB_LOGS) {
+        $prefix = Env 'DB_PREFIX' ''
+        return @{
+            Realmd     = if ($env:DB_REALMD)     { $env:DB_REALMD }     else { "${prefix}realmd" }
+            Mangos     = if ($env:DB_MANGOS)     { $env:DB_MANGOS }     else { "${prefix}mangos" }
+            Characters = if ($env:DB_CHARACTERS) { $env:DB_CHARACTERS } else { "${prefix}characters" }
+            Logs       = if ($env:DB_LOGS)       { $env:DB_LOGS }       else { "${prefix}logs" }
+        }
+    }
+
+    $stateFile = Join-Path $PREFIX 'dbnames.conf'
+    if (Test-Path $stateFile) {
+        $names = @{}
+        foreach ($line in (Get-Content $stateFile)) {
+            if ($line -match '^\s*(\w+)\s*=\s*(\w+)\s*$') { $names[$Matches[1]] = $Matches[2] }
+        }
+        if ($names.Count -eq 4) { return $names }
+    }
+
+    $defaults = @{ Realmd = 'realmd'; Mangos = 'mangos'; Characters = 'characters'; Logs = 'logs' }
+    if (-not $script:MysqlExe -or -not $script:MysqlArgs) { return $defaults }
+
+    $count = Try-MysqlScalar "SELECT COUNT(*) FROM ``mangos``.creature"
+    if (-not $count -or $count -eq '0') { return $defaults }
+
+    for ($i = 1; $i -le 8; $i++) {
+        $p = if ($i -eq 1) { 'vmangos_' } else { "vmangos${i}_" }
+        $occupied = Try-MysqlScalar "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='${p}mangos'"
+        if (-not $occupied -or $occupied -eq '0') {
+            return @{ Realmd = "${p}realmd"; Mangos = "${p}mangos"; Characters = "${p}characters"; Logs = "${p}logs" }
+        }
+    }
+    Die "默认数据库已被其他服务端占用，且找不到空闲的库名前缀。请设置 DB_PREFIX 或 DB_* 环境变量。"
+}
+
+function Save-DbNames([hashtable]$Names) {
+    New-Item -ItemType Directory -Force $PREFIX | Out-Null
+    [IO.File]::WriteAllLines((Join-Path $PREFIX 'dbnames.conf'), @(
+        "realmd=$($Names.Realmd)",
+        "mangos=$($Names.Mangos)",
+        "characters=$($Names.Characters)",
+        "logs=$($Names.Logs)"))
+}
+
+function Apply-CustomSql([hashtable]$Db) {
+    # m425 Haradon 自定义数据不在官方快照里；缺了 m425_class mangosd 起不来
+    if (Try-MysqlScalar "SHOW TABLES IN ``$($Db.Mangos)`` LIKE 'm425_class'") { return }
+    $customDir = Join-Path $ROOT 'sql\custom\m425'
+    if (-not (Test-Path $customDir)) { return }
+    Step "应用自定义数据补丁（sql\custom\m425 -> $($Db.Mangos)）"
+    foreach ($f in (Get-ChildItem $customDir -Filter '*.sql' |
+            Sort-Object Name | Where-Object { $_.Name -notmatch '^99_' })) {
+        Invoke-MysqlFile $Db.Mangos $f.FullName
     }
 }
 
 function Cmd-Db {
     Ensure-DatabaseServer
 
-    $existing = Invoke-MysqlScalar "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='mangos' AND table_name='creature'"
+    $db = Get-DbNames
+    if ($db.Mangos -ne 'mangos') {
+        Write-Host "检测到默认数据库已被其他服务端占用，本实例使用: $($db.Realmd), $($db.Mangos), $($db.Characters), $($db.Logs)"
+    }
+    Save-DbNames $db
+
+    $existing = Invoke-MysqlScalar "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$($db.Mangos)' AND table_name='creature'"
     if ($existing -ne '0' -and $RESET_DB -ne '1') {
-        Write-Host "mangos 库已有数据，跳过导入。要重来请加 --reset 或 RESET_DB=1。"
-        Convert-CharacterTables
+        Write-Host "$($db.Mangos) 库已有数据，跳过导入。要重来请加 --reset 或 RESET_DB=1。"
+        Convert-CharacterTables $db.Characters
+        Apply-CustomSql $db
         return
     }
 
@@ -553,17 +652,17 @@ SET GLOBAL validate_password_check_user_name = 0;
 '@ | Out-Null
 
     if ($RESET_DB -eq '1') {
-        Invoke-Mysql "DROP DATABASE IF EXISTS realmd; DROP DATABASE IF EXISTS mangos; DROP DATABASE IF EXISTS characters; DROP DATABASE IF EXISTS logs;" | Out-Null
+        Invoke-Mysql "DROP DATABASE IF EXISTS ``$($db.Realmd)``; DROP DATABASE IF EXISTS ``$($db.Mangos)``; DROP DATABASE IF EXISTS ``$($db.Characters)``; DROP DATABASE IF EXISTS ``$($db.Logs)``;" | Out-Null
     }
 
     $u = Sql-Escape $MYSQL_USER
     $p = Sql-Escape $MYSQL_PASS
     # Windows 上 MariaDB 会把 127.0.0.1 反解成 'localhost'，两个 host 都要建
     Invoke-Mysql @"
-CREATE DATABASE IF NOT EXISTS realmd DEFAULT CHARACTER SET utf8 COLLATE utf8_general_ci;
-CREATE DATABASE IF NOT EXISTS mangos DEFAULT CHARACTER SET utf8 COLLATE utf8_general_ci;
-CREATE DATABASE IF NOT EXISTS characters DEFAULT CHARACTER SET utf8 COLLATE utf8_general_ci;
-CREATE DATABASE IF NOT EXISTS logs DEFAULT CHARACTER SET utf8 COLLATE utf8_general_ci;
+CREATE DATABASE IF NOT EXISTS ``$($db.Realmd)`` DEFAULT CHARACTER SET utf8 COLLATE utf8_general_ci;
+CREATE DATABASE IF NOT EXISTS ``$($db.Mangos)`` DEFAULT CHARACTER SET utf8 COLLATE utf8_general_ci;
+CREATE DATABASE IF NOT EXISTS ``$($db.Characters)`` DEFAULT CHARACTER SET utf8 COLLATE utf8_general_ci;
+CREATE DATABASE IF NOT EXISTS ``$($db.Logs)`` DEFAULT CHARACTER SET utf8 COLLATE utf8_general_ci;
 CREATE USER IF NOT EXISTS '$u'@'localhost' IDENTIFIED BY '$p';
 CREATE USER IF NOT EXISTS '$u'@'127.0.0.1' IDENTIFIED BY '$p';
 ALTER USER '$u'@'localhost' IDENTIFIED BY '$p';
@@ -579,11 +678,12 @@ FLUSH PRIVILEGES;
         }
     }
 
-    Invoke-MysqlFile 'realmd'    (Join-Path $dumpDir 'logon.sql')
-    Invoke-MysqlFile 'logs'      (Join-Path $dumpDir 'logs.sql')
-    Invoke-MysqlFile 'mangos'    (Join-Path $dumpDir 'mangos.sql')
-    Invoke-MysqlFile 'characters' (Join-Path $dumpDir 'characters.sql')
-    Convert-CharacterTables
+    Invoke-MysqlFile $db.Realmd     (Join-Path $dumpDir 'logon.sql')
+    Invoke-MysqlFile $db.Logs       (Join-Path $dumpDir 'logs.sql')
+    Invoke-MysqlFile $db.Mangos     (Join-Path $dumpDir 'mangos.sql')
+    Invoke-MysqlFile $db.Characters (Join-Path $dumpDir 'characters.sql')
+    Convert-CharacterTables $db.Characters
+    Apply-CustomSql $db
     Write-Host "数据库导入完成。"
 }
 
@@ -628,18 +728,18 @@ function Get-ConfPath([string]$p) {
     return ($p -replace '\\', '/')
 }
 
-function Ensure-Realm {
+function Ensure-Realm([hashtable]$Db) {
     $name = Sql-Escape $REALM_NAME
     $address = Sql-Escape $REALM_ADDRESS
     $builds = Sql-Escape $REALM_BUILDS
-    $count = Invoke-MysqlScalar "SELECT COUNT(*) FROM realmd.realmlist"
+    $count = Invoke-MysqlScalar "SELECT COUNT(*) FROM ``$($Db.Realmd)``.realmlist"
     if ($count -ne '0') {
-        Invoke-Mysql "UPDATE realmd.realmlist SET realmbuilds='$builds' WHERE id=1;" | Out-Null
+        Invoke-Mysql "UPDATE ``$($Db.Realmd)``.realmlist SET realmbuilds='$builds' WHERE id=1;" | Out-Null
         Write-Host "已将 realmlist 可用版本设为 $REALM_BUILDS。"
         return
     }
     Invoke-Mysql @"
-INSERT INTO realmd.realmlist
+INSERT INTO ``$($Db.Realmd)``.realmlist
   (id, name, address, localAddress, localSubnetMask, port, icon, realmflags, timezone, allowedSecurityLevel, population, flag, realmbuilds)
 VALUES
   (1, '$name', '$address', '127.0.0.1', '255.255.255.0', $WORLD_PORT, 0, 0, 1, 0, 0, 0, '$builds');
@@ -661,8 +761,12 @@ function Cmd-Config {
     if (-not (Test-Path $mangosdConf)) { Copy-Item $mangosdDist $mangosdConf }
 
     Step "写入数据库和目录配置"
+    Ensure-DatabaseServer
+    $db = Get-DbNames
+    Write-Host "使用数据库: $($db.Realmd), $($db.Mangos), $($db.Characters), $($db.Logs)"
+
     $updates = New-Object System.Collections.Specialized.OrderedDictionary
-    $updates['LoginDatabaseInfo'] = Get-DbInfo 'realmd'
+    $updates['LoginDatabaseInfo'] = Get-DbInfo $db.Realmd
     $updates['RealmServerPort'] = $LOGIN_PORT
     $updates['BindIP'] = '"0.0.0.0"'
     $updates['PidFile'] = '"' + (Get-ConfPath "$RUN_DIR/realmd.pid") + '"'
@@ -675,24 +779,23 @@ function Cmd-Config {
     $updates['RealmID'] = '1'
     $updates['DataDir'] = '"' + (Get-ConfPath "$DATA_DIR/") + '"'
     $updates['LogsDir'] = '"' + (Get-ConfPath "$LOG_DIR/") + '"'
-    $updates['LoginDatabase.Info'] = Get-DbInfo 'realmd'
-    $updates['WorldDatabase.Info'] = Get-DbInfo 'mangos'
-    $updates['CharacterDatabase.Info'] = Get-DbInfo 'characters'
-    $updates['LogsDatabase.Info'] = Get-DbInfo 'logs'
+    $updates['LoginDatabase.Info'] = Get-DbInfo $db.Realmd
+    $updates['WorldDatabase.Info'] = Get-DbInfo $db.Mangos
+    $updates['CharacterDatabase.Info'] = Get-DbInfo $db.Characters
+    $updates['LogsDatabase.Info'] = Get-DbInfo $db.Logs
     $updates['WorldServerPort'] = $WORLD_PORT
     $updates['BindIP'] = '"0.0.0.0"'
     $updates['PidFile'] = '"' + (Get-ConfPath "$RUN_DIR/mangosd.pid") + '"'
     Update-Conf $mangosdConf $updates
 
-    Ensure-DatabaseServer
-    Ensure-Realm
+    Ensure-Realm $db
 }
 
 function Test-DataReady {
     return ((Test-Path "$DATA_DIR\$CLIENT_BUILD\dbc") -and
             (Test-Path "$DATA_DIR\maps") -and
             (Test-Path "$DATA_DIR\vmaps") -and
-            (Test-Path "$DATA_DIR\mmaps"))
+            (Test-Path "$DATA_DIR\mmaps\.done"))
 }
 
 function Move-ClientDbc {
@@ -707,9 +810,21 @@ function Move-ClientDbc {
 }
 
 function Cmd-Extract {
-    if (-not $env:WOW_CLIENT) { Die "请设置 WOW_CLIENT 为魔兽客户端根目录（里面要有 Data 目录）。" }
-    $wowClient = $env:WOW_CLIENT.Trim('"')
+    # 客户端路径优先级: WOW_CLIENT 环境变量 > 上次保存的路径 > 交互式询问
+    $wowClient = $env:WOW_CLIENT
+    $savedClient = Join-Path $PREFIX 'wowclient.conf'
+    if (-not $wowClient -and (Test-Path $savedClient)) {
+        $wowClient = (Get-Content $savedClient -Raw).Trim()
+    }
+    if (-not $wowClient -and -not [Console]::IsInputRedirected) {
+        $wowClient = (Read-Host "魔兽客户端根目录（要包含 Data\，例如 D:\Games\WoW-1.12）")
+    }
+    if (-not $wowClient) { Die "请设置 WOW_CLIENT 为魔兽客户端根目录（里面要有 Data 目录）。" }
+    $wowClient = $wowClient.Trim('"').Trim()
     if (-not (Test-Path "$wowClient\Data")) { Die "在 $wowClient 下找不到 Data 目录。" }
+    New-Item -ItemType Directory -Force $PREFIX | Out-Null
+    [IO.File]::WriteAllText($savedClient, $wowClient)
+    Write-Host "客户端: $wowClient"
 
     $extractors = Join-Path $PREFIX 'Extractors'
     if (-not (Test-Path "$extractors\MapExtractor.exe")) {
@@ -734,6 +849,8 @@ function Cmd-Extract {
 
         if ($FORCE_EXTRACT -eq '1' -or -not (Test-Path "$DATA_DIR\Buildings\dir_bin")) {
             Step "提取 vmap 原始数据"
+            # VMapExtractor 拒绝写入非空目录
+            Remove-Item "$DATA_DIR\Buildings" -Recurse -Force -ErrorAction SilentlyContinue
             Invoke-Native { & "$extractors\VMapExtractor.exe" --silent -d "$wowClient\Data" }
             if ($LASTEXITCODE -ne 0) { Die "VMapExtractor 失败。" }
         } else {
@@ -742,24 +859,29 @@ function Cmd-Extract {
 
         if ($FORCE_EXTRACT -eq '1' -or -not (Test-Path "$DATA_DIR\vmaps\000.vmtree")) {
             Step "组装 vmaps"
+            if ($FORCE_EXTRACT -eq '1') {
+                Remove-Item "$DATA_DIR\vmaps" -Recurse -Force -ErrorAction SilentlyContinue
+                New-Item -ItemType Directory -Force "$DATA_DIR\vmaps" | Out-Null
+            }
             Invoke-Native { & "$extractors\VMapAssembler.exe" --silent Buildings vmaps }
             if ($LASTEXITCODE -ne 0) { Die "VMapAssembler 失败。" }
         } else {
             Write-Host "vmaps 已存在，跳过。"
         }
 
-        if ($FORCE_EXTRACT -ne '1' -and (Get-ChildItem "$DATA_DIR\mmaps" -Filter *.mmap -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+        if ($FORCE_EXTRACT -ne '1' -and (Test-Path "$DATA_DIR\mmaps\.done")) {
             Write-Host "mmaps 已存在，跳过。"
             Write-Host "客户端数据已写入 $DATA_DIR"
             return
         }
 
-        Step "生成 mmaps（这一步通常要数小时）"
+        Step "生成 mmaps（这一步通常要数小时；中断后重跑会续上）"
         Copy-Item "$extractors\offmesh.txt" "$DATA_DIR\offmesh.txt" -Force
         Copy-Item "$extractors\config.json" "$DATA_DIR\config.json" -Force
         Invoke-Native { & "$extractors\MoveMapGenerator.exe" --silent --threads $JOBS `
             --offMeshInput "$DATA_DIR\offmesh.txt" --configInputPath "$DATA_DIR\config.json" }
         if ($LASTEXITCODE -ne 0) { Die "MoveMapGenerator 失败。" }
+        New-Item -ItemType File -Force "$DATA_DIR\mmaps\.done" | Out-Null
         Write-Host "客户端数据已写入 $DATA_DIR"
     } finally {
         Pop-Location
@@ -916,9 +1038,26 @@ function Cmd-Start {
     Cmd-Run
 }
 
-function Cmd-Stop {
-    Stop-Server 'mangosd' "$RUN_DIR\mangosd.pid"
-    Stop-Server 'realmd'  "$RUN_DIR\realmd.pid"
+function Cmd-Stop([string]$Which = '') {
+    if ($Which -in '', 'mangosd') { Stop-Server 'mangosd' "$RUN_DIR\mangosd.pid" }
+    if ($Which -in '', 'realmd')  { Stop-Server 'realmd'  "$RUN_DIR\realmd.pid" }
+}
+
+function Cmd-Restart([string]$Which = '') {
+    if (-not (Test-Path "$PREFIX\realmd.exe") -or -not (Test-Path "$PREFIX\mangosd.exe")) {
+        Die "找不到服务器程序。请先运行 build。"
+    }
+    if (-not (Test-Path "$PREFIX\realmd.conf") -or -not (Test-Path "$PREFIX\mangosd.conf")) {
+        Die "找不到配置。请先运行 config。"
+    }
+    if ($Which -in '', 'realmd') {
+        Stop-Server 'realmd' "$RUN_DIR\realmd.pid"
+        Start-ServerHidden 'realmd' "$PREFIX\realmd.exe" "$RUN_DIR\realmd.pid" ([int]$LOGIN_PORT)
+    }
+    if ($Which -in '', 'mangosd') {
+        Stop-Server 'mangosd' "$RUN_DIR\mangosd.pid"
+        Start-ServerHidden 'mangosd' "$PREFIX\mangosd.exe" "$RUN_DIR\mangosd.pid" 0
+    }
 }
 
 function Cmd-Status {
@@ -995,9 +1134,13 @@ function Cmd-Check {
     if (Test-PortOpen ([int]$MYSQL_PORT)) {
         if (Find-MysqlAuth) {
             Write-Host "  登录     : OK（$($script:MysqlArgs[1])）"
-            $creatures = Try-MysqlScalar "SELECT COUNT(*) FROM mangos.creature"
-            Report-Item 'mangos.creature' ($creatures -match '^\d+$' -and [int]$creatures -gt 0) "$creatures 行"
-            $realm = Try-MysqlScalar "SELECT CONCAT(name,' ',address,':',port,' builds=',realmbuilds) FROM realmd.realmlist LIMIT 1"
+            $db = Get-DbNames
+            if ($db.Mangos -ne 'mangos') {
+                Write-Host "  库名     : $($db.Realmd), $($db.Mangos), $($db.Characters), $($db.Logs)"
+            }
+            $creatures = Try-MysqlScalar "SELECT COUNT(*) FROM ``$($db.Mangos)``.creature"
+            Report-Item "$($db.Mangos).creature" ($creatures -match '^\d+$' -and [int]$creatures -gt 0) "$creatures 行"
+            $realm = Try-MysqlScalar "SELECT CONCAT(name,' ',address,':',port,' builds=',realmbuilds) FROM ``$($db.Realmd)``.realmlist LIMIT 1"
             Report-Item 'realmlist' ([bool]$realm) "$realm"
         } else {
             Report-Item '登录' $false '认证失败，检查 MYSQL_ROOT_PASSWORD'
@@ -1054,43 +1197,51 @@ function Main {
     Test-Numeric $LOGIN_PORT 'LOGIN_PORT'
     Test-Numeric $WORLD_PORT 'WORLD_PORT'
 
-    $command = $null
+    $positional = @()
     foreach ($arg in $args) {
         switch -Regex ($arg) {
             '^--reset$'  { $script:RESET_DB = '1'; continue }
             '^--detach$' { $script:DETACH = '1'; continue }
             '^(-h|--help)$' { Show-Usage; exit 0 }
             '^-'         { Die "未知参数: $arg（用 --help 查看用法）" }
-            default {
-                if ($command) { Die "未知参数: $arg（用 --help 查看用法）" }
-                $command = $arg
-            }
+            default { $positional += $arg }
         }
     }
-    if (-not $command) {
+    if ($positional.Count -eq 0) {
         Show-Menu
         if ([Console]::IsInputRedirected) {
-            Die "请传入 1-5。例如: setup.cmd 1"
+            Die "请传入命令或 1-9。例如: setup.cmd 1"
         }
-        $command = Read-Host "请输入 1-5"
+        $line = Read-Host "请选择"
+        $positional = @($line -split '\s+' | Where-Object { $_ })
+    }
+    if ($positional.Count -eq 0 -or -not $positional[0]) { Die "请输入命令。" }
+    if ($positional.Count -gt 2) { Die "参数过多: $($positional -join ' ')（用 --help 查看用法）" }
+
+    $command = $positional[0]
+    $target = if ($positional.Count -gt 1) { $positional[1] } else { '' }
+    if ($target -and $target -notin 'realmd','mangosd') {
+        Die "未知服务端: $target（可用: realmd mangosd）"
+    }
+    if ($target -and $command -notin 'stop','restart') {
+        Die "只有 stop/restart 支持指定服务端。"
     }
 
-    $command = "$command" -replace '\s', ''
     switch ($command) {
         { $_ -in '1','deps' }   { Cmd-Deps }
         { $_ -in '2','build' }  { Cmd-Build }
         { $_ -in '3','db' }     { Cmd-Db }
         { $_ -in '4','config' } { Cmd-Config }
         { $_ -in '5','run' }    { Cmd-Run }
+        { $_ -in '6','start' }  { Cmd-Start }
+        { $_ -in '7','restart'} { Cmd-Restart $target }
+        { $_ -in '8','stop' }   { Cmd-Stop $target }
+        { $_ -in '9','check','doctor' } { Cmd-Check }
         'all'     { Cmd-All }
-        'extract' { Cmd-Extract }
-        'start'   { Cmd-Start }
-        'stop'    { Cmd-Stop }
+        { $_ -in 'e','extract' } { Cmd-Extract }
         'status'  { Cmd-Status }
-        { $_ -in 'check','doctor' } { Cmd-Check }
         { $_ -in 'help','-h','--help' } { Show-Usage }
-        ''        { Die "请输入 1-5。" }
-        default   { Die "未知命令: $command。请输入 1-5。" }
+        default   { Die "未知命令: $command。请输入 1-9 或 --help 查看用法。" }
     }
 }
 
