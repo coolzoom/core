@@ -70,10 +70,14 @@ enum Races
     RACE_M425_ORC           = 12,
     RACE_M425_UNDEAD        = 13,
     RACE_M425_MENDEL        = 14,
+    // Classic 1.60 (WoW Forever) => TrinityCore forever branch
+    // src/server/game/Miscellaneous/RaceMask.h: RACE_SKYBORNE_ALLIANCE / RACE_SKYBORNE_HORDE
+    RACE_SKYBORNE_ALLIANCE  = 95,
+    RACE_SKYBORNE_HORDE     = 96,
 };
 
 // max+1 for player race
-#define MAX_RACES         15
+#define MAX_RACES         97
 
 #define RACEMASK_HARADON_LIGHT \
     ((1<<(RACE_M425_HUMAN-1)) |(1<<(RACE_M425_ELF-1)) |(1<<(RACE_M425_MENDEL-1)))
@@ -98,6 +102,29 @@ enum Races
 #define RACEMASK_HORDE \
     ((1<<(RACE_ORC-1))      |(1<<(RACE_UNDEAD-1))   |(1<<(RACE_TAUREN-1))  | \
     (1<<(RACE_TROLL-1)))
+
+// The 1.60 Skyborne races sit above bit 31, so no 32-bit race mask can name them. Every mask
+// lookup (skills, items, quests, spells) treats them as their parent race instead: the High
+// Order as human, the Windshapers as orc. That keeps the whole 1.12 content set usable for
+// them without widening every DBC mask in the game.
+inline uint32 RaceMaskProxyRace(uint32 race)
+{
+    if (race == RACE_SKYBORNE_ALLIANCE) return RACE_HUMAN;
+    if (race == RACE_SKYBORNE_HORDE)    return RACE_ORC;
+    return race;
+}
+
+inline uint32 RaceToMask(uint32 race)
+{
+    race = RaceMaskProxyRace(race);
+    return (race >= 1 && race <= 32) ? (uint32(1) << (race - 1)) : 0;
+}
+
+inline bool IsPlayableRace(uint32 race)
+{
+    return race == RACE_SKYBORNE_ALLIANCE || race == RACE_SKYBORNE_HORDE
+        || (RaceToMask(race) & RACEMASK_ALL_PLAYABLE) != 0;
+}
 
 // Class value is index in ChrClasses.dbc
 enum Classes

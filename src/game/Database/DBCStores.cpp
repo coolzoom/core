@@ -591,7 +591,7 @@ SkillRaceClassInfoEntry const* GetSkillRaceClassInfo(uint32 skill, uint8 race, u
     SkillRaceClassInfoBounds bounds = SkillRaceClassInfoBySkill.equal_range(skill);
     for (SkillRaceClassInfoMap::iterator itr = bounds.first; itr != bounds.second; ++itr)
     {
-        if (itr->second->raceMask && !(itr->second->raceMask & (1 << (race - 1))))
+        if (itr->second->raceMask && !(itr->second->raceMask & RaceToMask(race)))
             continue;
         if (itr->second->classMask && !(itr->second->classMask & (1 << (class_ - 1))))
             continue;

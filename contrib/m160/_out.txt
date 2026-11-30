@@ -1,0 +1,43 @@
+﻿Table	Create Table
+playercreateinfo_action	CREATE TABLE `playercreateinfo_action` (
+  `race` tinyint(3) unsigned NOT NULL DEFAULT 0,
+  `class` tinyint(3) unsigned NOT NULL DEFAULT 0,
+  `button` smallint(5) unsigned NOT NULL DEFAULT 0,
+  `action` int(11) unsigned NOT NULL DEFAULT 0,
+  `type` smallint(5) unsigned NOT NULL DEFAULT 0,
+  PRIMARY KEY (`race`,`class`,`button`),
+  KEY `playercreateinfo_race_class_index` (`race`,`class`)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8mb3 COLLATE=utf8mb3_uca1400_ai_ci
+Table	Create Table
+playercreateinfo_spell	CREATE TABLE `playercreateinfo_spell` (
+  `race` tinyint(3) unsigned NOT NULL DEFAULT 0,
+  `class` tinyint(3) unsigned NOT NULL DEFAULT 0,
+  `spell` smallint(5) unsigned NOT NULL DEFAULT 0,
+  `build_min` smallint(4) unsigned NOT NULL DEFAULT 0 COMMENT 'Minimum game client build to load this entry',
+  `build_max` smallint(4) unsigned NOT NULL DEFAULT 5875 COMMENT 'Maximum game client build to load this entry',
+  `note` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`race`,`class`,`spell`)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8mb3 COLLATE=utf8mb3_uca1400_ai_ci
+mysql.exe : --------------
+所在位置 D:\GitHub\core\contrib\m160\db.ps1:21 字符: 1
++ & $mysql --user=root --password=root --host=127.0.0.1 --batch --raw v ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (--------------:String) [], Remote 
+   Exception
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+SHOW CREATE TABLE game_graveyard
+--------------
+
+ERROR 1146 (42S02) at line 3 in file: 'D:\GitHub\core\contrib\m160\_q.sql': Tab
+le 'vmangos_mangos.game_graveyard' doesn't exist
+Table	Create Table
+game_graveyard_zone	CREATE TABLE `game_graveyard_zone` (
+  `id` mediumint(8) unsigned NOT NULL DEFAULT 0,
+  `ghost_zone` mediumint(8) unsigned NOT NULL DEFAULT 0,
+  `faction` smallint(5) unsigned NOT NULL DEFAULT 0,
+  `patch_min` tinyint(2) unsigned NOT NULL DEFAULT 0 COMMENT 'Minimum content patch to load this entry',
+  `patch_max` tinyint(2) unsigned NOT NULL DEFAULT 10 COMMENT 'Maximum content patch to load this entry',
+  PRIMARY KEY (`id`,`ghost_zone`,`patch_max`) USING BTREE
+) ENGINE=MyISAM DEFAULT CHARSET=utf8mb3 COLLATE=utf8mb3_uca1400_ai_ci COMMENT='Trigger System'
+done

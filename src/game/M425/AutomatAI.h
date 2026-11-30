@@ -88,7 +88,17 @@ namespace M425
             uint32 m_timer = 0;
     };
 
-    // the trigger AI for a game object spawned from m425_gameobject_trigger, otherwise nullptr
+    // 425 storage boxes (m425_gameobject_bank) open the bank window; they are plain chests in the data,
+    // so without this AI using one does nothing (425 Storage Box = the bank UI).
+    class StorageBoxAI : public GameObjectAI
+    {
+        public:
+            explicit StorageBoxAI(GameObject* go) : GameObjectAI(go) {}
+            bool OnUse(Unit* user) override;
+    };
+
+    // the trigger AI for a game object spawned from m425_gameobject_trigger, a StorageBoxAI for the 425
+    // storage boxes, otherwise nullptr
     GameObjectAI* CreateGameObjectAI(GameObject* go);
 }
 

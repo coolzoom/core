@@ -332,6 +332,11 @@ bool Player::ValidateAppearance(uint8 race, uint8 gender, uint8 hairID, uint8 ha
     if (M425::IsHaradonRace(race))
         return sM425.ValidateAppearance(race, gender, hairID, hairColor, faceID, facialHair, skinColor);
 
+    // 1.60 Skyborne appearance lives in the client's own CharSections; the 1.12 DBC the server
+    // loads has no rows for races 95/96, so there is nothing to validate against here.
+    if (race == RACE_SKYBORNE_ALLIANCE || race == RACE_SKYBORNE_HORDE)
+        return true;
+
     // For Skin type is always 0
     CharSectionsEntry const* skinEntry = GetCharSectionEntry(race, SECTION_TYPE_SKIN, gender, 0, skinColor);
     if (!skinEntry)
@@ -21518,8 +21523,8 @@ bool Player::ChangeItemsForRace(uint8 oldRace, uint8 newRace)
 bool Player::ChangeReputationsForRace(uint8 oldRace, uint8 newRace)
 {
     bool changeTeam = (TeamForRace(oldRace) != TeamForRace(newRace));
-    uint32 oldRaceMask = 1 << (oldRace - 1);
-    uint32 newRaceMask = 1 << (newRace - 1);
+    uint32 oldRaceMask = RaceToMask(oldRace);
+    uint32 newRaceMask = RaceToMask(newRace);
     uint32 newCapitalId = GetCapitalReputationForRace(newRace);
     FactionEntry const* oldCapitalFaction = sObjectMgr.GetFactionEntry(GetCapitalReputationForRace(oldRace));
     FactionEntry const* newCapitalFaction = sObjectMgr.GetFactionEntry(newCapitalId);

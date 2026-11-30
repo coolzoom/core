@@ -149,13 +149,11 @@ function Show-Usage {
 }
 
 function Get-ServerStatusText {
-    $realmd = if (Test-ServerRunning "$RUN_DIR\realmd.pid") {
-        $pidT = (Get-Content "$RUN_DIR\realmd.pid" -Raw).Trim()
+    $realmd = if ($pidT = Get-ServerPid "$RUN_DIR\realmd.pid") {
         $port = if (Test-PortOpen ([int]$LOGIN_PORT)) { '监听中' } else { '端口未监听' }
         "realmd 运行中(pid $pidT, $port)"
     } else { 'realmd 未运行' }
-    $mangosd = if (Test-ServerRunning "$RUN_DIR\mangosd.pid") {
-        $pidT = (Get-Content "$RUN_DIR\mangosd.pid" -Raw).Trim()
+    $mangosd = if ($pidT = Get-ServerPid "$RUN_DIR\mangosd.pid") {
         $port = if (Test-PortOpen ([int]$WORLD_PORT)) { '监听中' } else { '端口未监听' }
         "mangosd 运行中(pid $pidT, $port)"
     } else { 'mangosd 未运行' }
@@ -919,22 +917,33 @@ function Send-CtrlC([int]$ProcessId) {
     return $sent
 }
 
-function Test-ServerRunning([string]$PidFile) {
-    if (-not (Test-Path $PidFile)) { return $false }
-    $raw = (Get-Content $PidFile -Raw -ErrorAction SilentlyContinue)
-    if (-not $raw) { return $false }
+# pid 文件由服务端自己写（conf 里的 PidFile）；文件缺失/过期时按 exe 路径查进程兜底
+function Get-ServerPid([string]$PidFile) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($PidFile)
+    $raw = if (Test-Path $PidFile) { Get-Content $PidFile -Raw -ErrorAction SilentlyContinue }
     $pidNum = 0
-    if (-not [int]::TryParse($raw.Trim(), [ref]$pidNum)) { return $false }
-    return [bool](Get-Process -Id $pidNum -ErrorAction SilentlyContinue)
+    if ($raw -and [int]::TryParse($raw.Trim(), [ref]$pidNum)) {
+        $p = Get-Process -Id $pidNum -ErrorAction SilentlyContinue
+        if ($p -and $p.ProcessName -eq $name) { return $pidNum }
+    }
+    $exe = Join-Path $PREFIX "$name.exe"
+    $p = Get-Process -Name $name -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and ($_.Path -ieq $exe) } | Select-Object -First 1
+    if ($p) { return $p.Id }
+    return 0
+}
+
+function Test-ServerRunning([string]$PidFile) {
+    return ((Get-ServerPid $PidFile) -gt 0)
 }
 
 function Stop-Server([string]$Name, [string]$PidFile) {
-    if (-not (Test-ServerRunning $PidFile)) {
+    $pidNum = Get-ServerPid $PidFile
+    if (-not $pidNum) {
         Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
         Write-Host "$Name 没有在运行。"
         return
     }
-    $pidNum = [int](Get-Content $PidFile -Raw).Trim()
     Send-CtrlC $pidNum | Out-Null
     for ($i = 0; $i -lt 30; $i++) {
         if (-not (Get-Process -Id $pidNum -ErrorAction SilentlyContinue)) { break }
@@ -956,7 +965,6 @@ function Start-ServerHidden([string]$Name, [string]$Exe, [string]$PidFile, [int]
     Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
     Step "启动 $Name"
     $proc = Start-Process -FilePath $Exe -WorkingDirectory $PREFIX -WindowStyle Hidden -PassThru
-    $proc.Id | Out-File $PidFile -Encoding ascii
 
     for ($i = 0; $i -lt 20; $i++) {
         if ($proc.HasExited) {
@@ -1005,6 +1013,7 @@ function Cmd-Run {
     if (-not (Test-Path "$PREFIX\realmd.conf") -or -not (Test-Path "$PREFIX\mangosd.conf")) {
         Die "找不到配置。请先运行 config。"
     }
+    Ensure-DatabaseServer
     Start-ServerHidden 'realmd' "$PREFIX\realmd.exe" "$RUN_DIR\realmd.pid" ([int]$LOGIN_PORT)
     Show-PlayHint
 
@@ -1050,6 +1059,7 @@ function Cmd-Restart([string]$Which = '') {
     if (-not (Test-Path "$PREFIX\realmd.conf") -or -not (Test-Path "$PREFIX\mangosd.conf")) {
         Die "找不到配置。请先运行 config。"
     }
+    Ensure-DatabaseServer
     if ($Which -in '', 'realmd') {
         Stop-Server 'realmd' "$RUN_DIR\realmd.pid"
         Start-ServerHidden 'realmd' "$PREFIX\realmd.exe" "$RUN_DIR\realmd.pid" ([int]$LOGIN_PORT)
@@ -1061,13 +1071,13 @@ function Cmd-Restart([string]$Which = '') {
 }
 
 function Cmd-Status {
-    if (Test-ServerRunning "$RUN_DIR\realmd.pid") {
-        Write-Host "realmd  运行中  pid $((Get-Content "$RUN_DIR\realmd.pid" -Raw).Trim())"
+    if ($p = Get-ServerPid "$RUN_DIR\realmd.pid") {
+        Write-Host "realmd  运行中  pid $p"
     } else {
         Write-Host "realmd  未运行"
     }
-    if (Test-ServerRunning "$RUN_DIR\mangosd.pid") {
-        Write-Host "mangosd 运行中  pid $((Get-Content "$RUN_DIR\mangosd.pid" -Raw).Trim())"
+    if ($p = Get-ServerPid "$RUN_DIR\mangosd.pid") {
+        Write-Host "mangosd 运行中  pid $p"
     } else {
         Write-Host "mangosd 未运行"
     }
@@ -1163,10 +1173,12 @@ function Cmd-Check {
     Report-Item 'mmaps' ($mmapCount -gt 0) "$mmapCount 个"
 
     Step "服务状态"
-    $realmdUp = Test-ServerRunning "$RUN_DIR\realmd.pid"
-    $mangosdUp = Test-ServerRunning "$RUN_DIR\mangosd.pid"
-    $realmdPid = if ($realmdUp) { " pid $((Get-Content "$RUN_DIR\realmd.pid" -Raw).Trim())" } else { '' }
-    $mangosdPid = if ($mangosdUp) { " pid $((Get-Content "$RUN_DIR\mangosd.pid" -Raw).Trim())" } else { '' }
+    $rp = Get-ServerPid "$RUN_DIR\realmd.pid"
+    $mp = Get-ServerPid "$RUN_DIR\mangosd.pid"
+    $realmdUp = $rp -gt 0
+    $mangosdUp = $mp -gt 0
+    $realmdPid = if ($realmdUp) { " pid $rp" } else { '' }
+    $mangosdPid = if ($mangosdUp) { " pid $mp" } else { '' }
     Report-Item 'realmd' $realmdUp "$realmdPid  端口 $LOGIN_PORT $(if (Test-PortOpen ([int]$LOGIN_PORT)) {'监听中'} else {'未监听'})"
     Report-Item 'mangosd' $mangosdUp "$mangosdPid  端口 $WORLD_PORT $(if (Test-PortOpen ([int]$WORLD_PORT)) {'监听中'} else {'未监听'})"
 }

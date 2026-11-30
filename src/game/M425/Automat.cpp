@@ -531,8 +531,11 @@ namespace M425
         Load("SELECT `guid`, `waypoint` FROM `m425_creature_waypoint`", [&](Field* f) { m_creatureWaypoints[f[0].GetUInt32()] = f[1].GetUInt32(); });
         Load("SELECT `map`, `script1` FROM `m425_map_script` WHERE `script1` <> 0", [&](Field* f) { m_mapScripts[f[0].GetUInt32()] = f[1].GetUInt32(); });
 
-        sLog.Out(LOG_BASIC, LOG_LVL_MINIMAL, ">> M425: %u automata (%u unreadable), %u creature, %u trigger, %u quest bindings, %u waypoints",
-            uint32(m_automats.size()), bad, uint32(m_creatureScripts.size()), uint32(m_triggers.size()), uint32(m_questScripts.size()), uint32(m_waypoints.size()));
+        m_bankGameObjects.clear();
+        Load("SELECT `entry` FROM `m425_gameobject_bank`", [&](Field* f) { m_bankGameObjects.insert(f[0].GetUInt32()); });
+
+        sLog.Out(LOG_BASIC, LOG_LVL_MINIMAL, ">> M425: %u automata (%u unreadable), %u creature, %u trigger, %u quest bindings, %u waypoints, %u bank gameobjects",
+            uint32(m_automats.size()), bad, uint32(m_creatureScripts.size()), uint32(m_triggers.size()), uint32(m_questScripts.size()), uint32(m_waypoints.size()), uint32(m_bankGameObjects.size()));
 
         LoadGossip();
     }

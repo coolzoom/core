@@ -143,7 +143,7 @@ public:
 
             // check if race matches racemask
             uint32 raceId = pPlayer->GetRace();
-            if (!(raceMask & (1 << raceId)))
+            if (raceId >= 32 || !(raceMask & (uint32(1) << raceId)))
                 continue;
 
             std::string pname = pPlayer->GetName();

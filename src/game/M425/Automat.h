@@ -24,6 +24,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class Map;
@@ -301,6 +302,8 @@ namespace M425
             std::string const* GetText(uint32 id) const;
             CreatureScripts const* GetCreatureScripts(uint32 entry) const;
             TriggerScripts const* GetTriggerScripts(uint32 goGuid) const;
+            // 425 storage boxes open the bank window (m425_gameobject_bank, StorageBoxAI)
+            bool IsBankGameObject(uint32 entry) const { return m_bankGameObjects.count(entry) != 0; }
             Waypoint const* GetWaypoint(uint32 id) const;
             uint32 GetCreatureWaypoint(uint32 guid) const;
 
@@ -330,6 +333,7 @@ namespace M425
             std::unordered_map<uint32, Waypoint> m_waypoints;
             std::unordered_map<uint32, uint32> m_creatureWaypoints;
             std::unordered_map<uint32, uint32> m_mapScripts;
+            std::unordered_set<uint32> m_bankGameObjects;
 
             std::mutex m_dungeonLock;
             std::unordered_map<Map const*, std::unique_ptr<DungeonData>> m_dungeons;

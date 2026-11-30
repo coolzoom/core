@@ -1894,7 +1894,7 @@ void ObjectMgr::LoadCreatureDisplayInfoAddon()
         if (!raceEntry)
             continue;
 
-        if (!((1 << (race - 1)) & RACEMASK_ALL_PLAYABLE))
+        if (!IsPlayableRace(race))
             continue;
 
         if (CreatureDisplayInfoAddon const* minfo = GetCreatureDisplayInfoAddon(raceEntry->model_f))
@@ -4557,7 +4557,7 @@ void ObjectMgr::LoadPlayerInfo()
             float  orientation   = fields[7].GetFloat();
 
             ChrRacesEntry const* rEntry = sChrRacesStore.LookupEntry(current_race);
-            if (!rEntry || !((1 << (current_race - 1)) & RACEMASK_ALL_PLAYABLE))
+            if (!rEntry || !IsPlayableRace(current_race))
             {
                 sLog.Out(LOG_DBERROR, LOG_LVL_MINIMAL, "Wrong race %u in `playercreateinfo` table, ignoring.", current_race);
                 continue;
@@ -4631,7 +4631,7 @@ void ObjectMgr::LoadPlayerInfo()
                 uint32 current_class = fields[1].GetUInt32();
 
                 ChrRacesEntry const* rEntry = sChrRacesStore.LookupEntry(current_race);
-                if (!rEntry || !((1 << (current_race - 1)) & RACEMASK_ALL_PLAYABLE))
+                if (!rEntry || !IsPlayableRace(current_race))
                 {
                     sLog.Out(LOG_DBERROR, LOG_LVL_MINIMAL, "Wrong race %u in `playercreateinfo_item` table, ignoring.", current_race);
                     continue;
@@ -4704,7 +4704,7 @@ void ObjectMgr::LoadPlayerInfo()
                 uint32 current_class = fields[1].GetUInt32();
 
                 ChrRacesEntry const* rEntry = sChrRacesStore.LookupEntry(current_race);
-                if (!rEntry || !((1 << (current_race - 1)) & RACEMASK_ALL_PLAYABLE))
+                if (!rEntry || !IsPlayableRace(current_race))
                 {
                     sLog.Out(LOG_DBERROR, LOG_LVL_MINIMAL, "Wrong race %u in `playercreateinfo_spell` table, ignoring.", current_race);
                     continue;
@@ -4765,7 +4765,7 @@ void ObjectMgr::LoadPlayerInfo()
                 uint32 current_class = fields[1].GetUInt32();
 
                 ChrRacesEntry const* rEntry = sChrRacesStore.LookupEntry(current_race);
-                if (!rEntry || !((1 << (current_race - 1)) & RACEMASK_ALL_PLAYABLE))
+                if (!rEntry || !IsPlayableRace(current_race))
                 {
                     sLog.Out(LOG_DBERROR, LOG_LVL_MINIMAL, "Wrong race %u in `playercreateinfo_action` table, ignoring.", current_race);
                     continue;
@@ -4924,7 +4924,7 @@ void ObjectMgr::LoadPlayerInfo()
             uint32 current_class = fields[1].GetUInt32();
 
             ChrRacesEntry const* rEntry = sChrRacesStore.LookupEntry(current_race);
-            if (!rEntry || !((1 << (current_race - 1)) & RACEMASK_ALL_PLAYABLE))
+            if (!rEntry || !IsPlayableRace(current_race))
             {
                 sLog.Out(LOG_DBERROR, LOG_LVL_MINIMAL, "Wrong race %u in `player_levelstats` table, ignoring.", current_race);
                 continue;
@@ -4972,7 +4972,7 @@ void ObjectMgr::LoadPlayerInfo()
     for (int race = 1; race < MAX_RACES; ++race)
     {
         // skip nonexistent races
-        if (!((1 << (race - 1)) & RACEMASK_ALL_PLAYABLE) || !sChrRacesStore.LookupEntry(race))
+        if (!IsPlayableRace(race) || !sChrRacesStore.LookupEntry(race))
             continue;
 
         for (int class_ = 1; class_ < MAX_CLASSES; ++class_)

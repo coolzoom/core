@@ -20,6 +20,7 @@
 #include "Player.h"
 #include "Map.h"
 #include "MotionMaster.h"
+#include "WorldSession.h"
 
 namespace M425
 {
@@ -242,9 +243,21 @@ namespace M425
             sM425Automat.RunOnce(m_scripts->enter, me, player, map);
     }
 
+    bool StorageBoxAI::OnUse(Unit* user)
+    {
+        Player* player = user ? user->ToPlayer() : nullptr;
+        if (!player)
+            return false;
+        player->GetSession()->SendShowBank(me->GetObjectGuid());
+        return true;
+    }
+
     GameObjectAI* CreateGameObjectAI(GameObject* go)
     {
-        TriggerScripts const* scripts = sM425Automat.GetTriggerScripts(go->GetDBTableGUIDLow());
-        return scripts ? new TriggerAI(go, scripts) : nullptr;
+        if (TriggerScripts const* scripts = sM425Automat.GetTriggerScripts(go->GetDBTableGUIDLow()))
+            return new TriggerAI(go, scripts);
+        if (sM425Automat.IsBankGameObject(go->GetEntry()))
+            return new StorageBoxAI(go);
+        return nullptr;
     }
 }
