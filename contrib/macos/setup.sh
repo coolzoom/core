@@ -157,21 +157,13 @@ port_open() {
 
 mysql_client_bin() {
   local prefix bin
-  prefix="$(brew_prefix mariadb)"
-  if [[ -n "$prefix" && -x "$prefix/bin/mysql" ]]; then
-    printf '%s\n' "$prefix/bin/mysql"
-    return
-  fi
-  prefix="$(brew_prefix mysql-client@8.4)"
-  if [[ -n "$prefix" && -x "$prefix/bin/mysql" ]]; then
-    printf '%s\n' "$prefix/bin/mysql"
-    return
-  fi
-  prefix="$(brew_prefix mysql@8.4)"
-  if [[ -n "$prefix" && -x "$prefix/bin/mysql" ]]; then
-    printf '%s\n' "$prefix/bin/mysql"
-    return
-  fi
+  for formula in mariadb mysql-client@8.4 mysql@9.7 mysql@8.4; do
+    prefix="$(brew_prefix "$formula")"
+    if [[ -n "$prefix" && -x "$prefix/bin/mysql" ]]; then
+      printf '%s\n' "$prefix/bin/mysql"
+      return
+    fi
+  done
   bin="$(command -v mysql || true)"
   [[ -n "$bin" ]] || die "找不到 mysql 客户端。请先运行: $(basename "$0") deps"
   printf '%s\n' "$bin"
@@ -216,6 +208,8 @@ start_formula_server() {
   prefix="$(brew_prefix "$formula")"
   if [[ -n "$prefix" && -x "$prefix/bin/mysql.server" ]]; then
     server="$prefix/bin/mysql.server"
+  elif [[ -n "$prefix" && -x "$prefix/support-files/mysql.server" ]]; then
+    server="$prefix/support-files/mysql.server"
   fi
   step "启动 ${formula}"
   if [[ -n "$server" ]] && "$server" start; then
@@ -231,8 +225,11 @@ ensure_database_server() {
     return
   fi
 
+  load_brew || true
   if brew list --formula mariadb >/dev/null 2>&1; then
     start_formula_server mariadb || die "无法启动 MariaDB。"
+  elif brew list --formula mysql@9.7 >/dev/null 2>&1; then
+    start_formula_server mysql@9.7 || die "无法启动 MySQL 9.7。"
   elif brew list --formula mysql@8.4 >/dev/null 2>&1; then
     start_formula_server mysql@8.4 || die "无法启动 MySQL 8.4。"
   elif brew list --formula mysql >/dev/null 2>&1; then
@@ -666,6 +663,14 @@ wait_until_running() {
   die "${name} 启动失败，日志在 ${log}。"
 }
 
+stop_console_holder() {
+  local holder_pidfile="$RUN_DIR/console-holder.pid"
+  if pid_alive "$holder_pidfile"; then
+    kill -TERM "$(cat "$holder_pidfile")" 2>/dev/null || true
+  fi
+  rm -f "$holder_pidfile"
+}
+
 start_realmd() {
   if pid_alive "$RUN_DIR/realmd.pid"; then
     printf 'realmd 已在运行。\n'
@@ -674,7 +679,7 @@ start_realmd() {
   mkdir -p "$LOG_DIR" "$RUN_DIR"
   rm -f "$RUN_DIR/realmd.pid"
   step "启动 realmd"
-  "$PREFIX/bin/realmd" >>"$LOG_DIR/realmd.log" 2>&1 &
+  (exec /usr/bin/perl -MPOSIX -e 'my $d = shift; chdir($d) or die "chdir $d: $!"; POSIX::setsid(); exec @ARGV or die "exec $ARGV[0]: $!"' -- "$PREFIX" "$PREFIX/bin/realmd") </dev/null >>"$LOG_DIR/realmd.log" 2>&1 &
   wait_until_running realmd "$RUN_DIR/realmd.pid" "$!" "$LOG_DIR/realmd.log"
 }
 
@@ -704,6 +709,7 @@ EOF
 cmd_run() {
   [[ -x "$PREFIX/bin/realmd" && -x "$PREFIX/bin/mangosd" ]] || die "找不到服务器程序。请先运行 build。"
   [[ -f "$PREFIX/etc/realmd.conf" && -f "$PREFIX/etc/mangosd.conf" ]] || die "找不到配置。请先运行 config。"
+  ensure_database_server
   start_realmd
   print_play_hint
 
@@ -713,8 +719,15 @@ cmd_run() {
       return
     fi
     step "后台启动 mangosd"
+    mkdir -p "$LOG_DIR" "$RUN_DIR"
     rm -f "$RUN_DIR/mangosd.pid"
-    "$PREFIX/bin/mangosd" >>"$LOG_DIR/mangosd.log" 2>&1 &
+    stop_console_holder
+    local fifo="$RUN_DIR/console.fifo"
+    [[ -p "$fifo" ]] || { rm -f "$fifo"; mkfifo "$fifo"; }
+    # mangosd exits on stdin EOF when Console.Enable=1; keep a FIFO writer alive.
+    (exec /usr/bin/perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec $ARGV[0]: $!"' -- sleep 2147483647) </dev/null >"$fifo" 2>/dev/null &
+    echo "$!" >"$RUN_DIR/console-holder.pid"
+    (exec /usr/bin/perl -MPOSIX -e 'my $d = shift; chdir($d) or die "chdir $d: $!"; POSIX::setsid(); exec @ARGV or die "exec $ARGV[0]: $!"' -- "$PREFIX" "$PREFIX/bin/mangosd") <"$fifo" >>"$LOG_DIR/mangosd.log" 2>&1 &
     wait_until_running mangosd "$RUN_DIR/mangosd.pid" "$!" "$LOG_DIR/mangosd.log"
     printf 'mangosd 已在后台运行，日志: %s\n' "$LOG_DIR/mangosd.log"
     return
@@ -727,7 +740,7 @@ cmd_run() {
 
   step "启动 mangosd（Ctrl-C 会同时停掉 realmd）"
   trap 'stop_pid realmd "$RUN_DIR/realmd.pid"; exit 0' INT TERM
-  "$PREFIX/bin/mangosd"
+  (cd "$PREFIX" && "$PREFIX/bin/mangosd")
   stop_pid realmd "$RUN_DIR/realmd.pid"
 }
 
@@ -738,17 +751,20 @@ cmd_start() {
 
 cmd_stop() {
   stop_pid mangosd "$RUN_DIR/mangosd.pid"
+  stop_console_holder
   stop_pid realmd "$RUN_DIR/realmd.pid"
 }
 
 cmd_status() {
   if pid_alive "$RUN_DIR/realmd.pid"; then
-    printf 'realmd  运行中  pid %s\n' "$(cat "$RUN_DIR/realmd.pid")"
+    printf 'realmd  运行中  pid %s' "$(cat "$RUN_DIR/realmd.pid")"
+    nc -z 127.0.0.1 "$LOGIN_PORT" >/dev/null 2>&1 && printf '  端口 %s 监听中\n' "$LOGIN_PORT" || printf '  端口 %s 未监听\n' "$LOGIN_PORT"
   else
     printf 'realmd  未运行\n'
   fi
   if pid_alive "$RUN_DIR/mangosd.pid"; then
-    printf 'mangosd 运行中  pid %s\n' "$(cat "$RUN_DIR/mangosd.pid")"
+    printf 'mangosd 运行中  pid %s' "$(cat "$RUN_DIR/mangosd.pid")"
+    nc -z 127.0.0.1 "$WORLD_PORT" >/dev/null 2>&1 && printf '  端口 %s 监听中\n' "$WORLD_PORT" || printf '  端口 %s 未监听\n' "$WORLD_PORT"
   else
     printf 'mangosd 未运行\n'
   fi
