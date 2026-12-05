@@ -1699,14 +1699,9 @@ void Map::SendInitSelf(Player* player)
 
     UpdateData data;
 
-    bool hasTransport = false;
-
     // attach to player data current transport data
     if (GenericTransport* transport = player->GetTransport())
-    {
-        hasTransport = true;
         transport->BuildCreateUpdateBlockForPlayer(data, player);
-    }
 
     // build data for self presence in world at own client (one time for map)
     player->BuildCreateUpdateBlockForPlayer(data, player);
@@ -1715,44 +1710,33 @@ void Map::SendInitSelf(Player* player)
     if (GenericTransport* transport = player->GetTransport())
         for (const auto itr : transport->GetPassengers())
             if (player != itr && player->IsInVisibleList(itr))
-            {
-                hasTransport = true;
                 itr->BuildCreateUpdateBlockForPlayer(data, player);
-            }
 
-    data.Send(player->GetSession(), hasTransport);
+    data.Send(player->GetSession());
 }
 
 void Map::SendInitTransports(Player* player)
 {
     // Hack to send out transports
     UpdateData transData;
-    bool hasTransport = false;
     for (const auto itr : m_transports)
     {
         if (itr != player->GetTransport())
-        {
-            hasTransport = true;
             itr->BuildCreateUpdateBlockForPlayer(transData, player);
-        }
     }
-    transData.Send(player->GetSession(), hasTransport);
+    transData.Send(player->GetSession());
 }
 
 void Map::SendRemoveTransports(Player* player)
 {
     // Hack to send out transports
     UpdateData transData;
-    bool hasTransport = false;
     for (const auto itr : m_transports)
     {
         if (itr != player->GetTransport())
-        {
-            hasTransport = true;
             itr->BuildOutOfRangeUpdateBlock(transData);
-        }
     }
-    transData.Send(player->GetSession(), hasTransport);
+    transData.Send(player->GetSession());
 }
 
 inline void Map::setNGrid(NGridType* grid, uint32 x, uint32 y)
@@ -2292,9 +2276,9 @@ void DungeonMap::BindPlayerOrGroupOnEnter(Player* player)
                 // players also become permanently bound when they enter
                 if (groupBind->perm)
                 {
-                    WorldPacket data(SMSG_INSTANCE_SAVE_CREATED, 4);
-                    data << uint32(0);
-                    player->GetSession()->SendPacket(&data);
+                    std::unique_ptr<WorldPackets::Instance::InstanceSaveCreated> packet = std::make_unique<WorldPackets::Instance::InstanceSaveCreated>();
+                    packet->debugLock = player->IsGameMaster();
+                    player->GetSession()->SendPacket(std::move(packet));
                     player->BindToInstance(GetPersistanceState(), true);
                 }
             }
@@ -2392,9 +2376,9 @@ void DungeonMap::PermBindAllPlayers(Player* player)
         if (!bind || !bind->perm)
         {
             plr->BindToInstance(GetPersistanceState(), true);
-            WorldPacket data(SMSG_INSTANCE_SAVE_CREATED, 4);
-            data << uint32(0);
-            plr->GetSession()->SendPacket(&data);
+            std::unique_ptr<WorldPackets::Instance::InstanceSaveCreated> packet = std::make_unique<WorldPackets::Instance::InstanceSaveCreated>();
+            packet->debugLock = plr->IsGameMaster();
+            plr->GetSession()->SendPacket(std::move(packet));
         }
 
         // if the leader is not in the instance the group will not get a perm bind
@@ -3432,7 +3416,7 @@ GameObjectModel const* Map::FindDynamicObjectCollisionModel(float x1, float y1, 
     GameObjectModel const* result = nullptr;
     if (pos1 != pos2)
     {
-        std::shared_lock<std::shared_timed_mutex> lock(m_dynamicTreeLock);
+        std::shared_lock<nonstd::shared_mutex> lock(m_dynamicTreeLock);
         result = m_dynamicTree.getObjectHit(pos1, pos2);
     }
     return result;
@@ -3440,39 +3424,39 @@ GameObjectModel const* Map::FindDynamicObjectCollisionModel(float x1, float y1, 
 
 void Map::RemoveGameObjectModel(const GameObjectModel &model)
 {
-    std::lock_guard<std::shared_timed_mutex> lock(m_dynamicTreeLock);
+    std::lock_guard<nonstd::shared_mutex> lock(m_dynamicTreeLock);
     m_dynamicTree.remove(model);
     m_dynamicTree.balance();
 }
 
 void Map::InsertGameObjectModel(const GameObjectModel &model)
 {
-    std::lock_guard<std::shared_timed_mutex> lock(m_dynamicTreeLock);
+    std::lock_guard<nonstd::shared_mutex> lock(m_dynamicTreeLock);
     m_dynamicTree.insert(model);
     m_dynamicTree.balance();
 }
 
 bool Map::ContainsGameObjectModel(const GameObjectModel &model) const
 {
-    std::shared_lock<std::shared_timed_mutex> lock(m_dynamicTreeLock);
+    std::shared_lock<nonstd::shared_mutex> lock(m_dynamicTreeLock);
     return m_dynamicTree.contains(model);
 }
 
 bool Map::GetDynamicObjectHitPos(Movement::Vector3 start, Movement::Vector3 end, Movement::Vector3 &out, float finalDistMod) const
 {
-    std::shared_lock<std::shared_timed_mutex> lock(m_dynamicTreeLock);
+    std::shared_lock<nonstd::shared_mutex> lock(m_dynamicTreeLock);
     return m_dynamicTree.getObjectHitPos(start, end, out, finalDistMod);
 }
 
 float Map::GetDynamicTreeHeight(float x, float y, float z, float maxSearchDist) const
 {
-    std::shared_lock<std::shared_timed_mutex> lock(m_dynamicTreeLock);
+    std::shared_lock<nonstd::shared_mutex> lock(m_dynamicTreeLock);
     return m_dynamicTree.getHeight(x, y, z, maxSearchDist);
 }
 
 bool Map::CheckDynamicTreeLoS(float x1, float y1, float z1, float x2, float y2, float z2, bool ignoreM2Model) const
 {
-    std::shared_lock<std::shared_timed_mutex> lock(m_dynamicTreeLock);
+    std::shared_lock<nonstd::shared_mutex> lock(m_dynamicTreeLock);
     return m_dynamicTree.isInLineOfSight(x1, y1, z1, x2, y2, z2, ignoreM2Model);
 }
 
@@ -3648,7 +3632,7 @@ void Map::RemoveCorpses(bool unload)
             bones->SetGrid(corpse->GetGrid());
             bones->Relocate(corpse->GetPositionX(), corpse->GetPositionY(), corpse->GetPositionZ(), corpse->GetOrientation());
 
-            bones->SetUInt32Value(CORPSE_FIELD_FLAGS, CORPSE_FLAG_UNK2 | CORPSE_FLAG_BONES);
+            bones->SetUInt32Value(CORPSE_FIELD_FLAGS, (corpse->GetUInt32Value(CORPSE_FIELD_FLAGS) & CORPSE_FLAG_PVP) | CORPSE_FLAG_BONES);
             bones->SetGuidValue(CORPSE_FIELD_OWNER, player_guid);
 
             for (int i = 0; i < EQUIPMENT_SLOT_END; ++i)

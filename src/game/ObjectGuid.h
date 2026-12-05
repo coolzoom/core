@@ -69,12 +69,13 @@ enum HighGuid
     HIGHGUID_CONTAINER      = 0x4000,                       // blizz 4000
     HIGHGUID_PLAYER         = 0x0000,                       // blizz 0000
     HIGHGUID_GAMEOBJECT     = 0xF110,                       // blizz F110
-    HIGHGUID_TRANSPORT      = 0xF120,                       // blizz F120 (for GAMEOBJECT_TYPE_TRANSPORT)
+    HIGHGUID_TRANSPORT      = 0x6000,                       // blizz 6000 (for GAMEOBJECT_TYPE_TRANSPORT)
     HIGHGUID_UNIT           = 0xF130,                       // blizz F130
     HIGHGUID_PET            = 0xF140,                       // blizz F140
     HIGHGUID_DYNAMICOBJECT  = 0xF100,                       // blizz F100
     HIGHGUID_CORPSE         = 0xF101,                       // blizz F100
-    HIGHGUID_MO_TRANSPORT   = 0x1FC0,                       // blizz 1FC0 (for GAMEOBJECT_TYPE_MO_TRANSPORT)
+    HIGHGUID_MAIL           = 0x7000,                       // blizz 7000 (used by client in CMSG_ITEM_TEXT_QUERY)
+    HIGHGUID_MO_TRANSPORT   = 0x8000,                       // blizz 8000 (for GAMEOBJECT_TYPE_MO_TRANSPORT)
 };
 
 // NOSTALRIUS : Code removed by MaNGOS. Avoid using it.
@@ -88,6 +89,7 @@ inline bool DoesGuidHaveEntryPart(uint64 const& guid)
 {
     switch(GUID_HIPART(guid))
     {
+        case HIGHGUID_MAIL:
         case HIGHGUID_ITEM:
         case HIGHGUID_PLAYER:
         case HIGHGUID_DYNAMICOBJECT:
@@ -182,6 +184,7 @@ class ObjectGuid
         bool IsAnyTypeCreature() const { return IsCreature() || IsPet(); }
         bool IsPlayer()        const { return !IsEmpty() && GetHigh() == HIGHGUID_PLAYER; }
         bool IsUnit()          const { return IsAnyTypeCreature() || IsPlayer(); }
+        bool IsMail()          const { return GetHigh() == HIGHGUID_MAIL; }
         bool IsItem()          const { return GetHigh() == HIGHGUID_ITEM; }
         bool IsGameObject()    const { return GetHigh() == HIGHGUID_GAMEOBJECT; }
         bool IsDynamicObject() const { return GetHigh() == HIGHGUID_DYNAMICOBJECT; }
@@ -199,6 +202,7 @@ class ObjectGuid
                 case HIGHGUID_PET:          return TYPEID_UNIT;
                 case HIGHGUID_PLAYER:       return TYPEID_PLAYER;
                 case HIGHGUID_GAMEOBJECT:   return TYPEID_GAMEOBJECT;
+                case HIGHGUID_TRANSPORT:    return TYPEID_GAMEOBJECT;
                 case HIGHGUID_DYNAMICOBJECT:return TYPEID_DYNAMICOBJECT;
                 case HIGHGUID_CORPSE:       return TYPEID_CORPSE;
                 case HIGHGUID_MO_TRANSPORT: return TYPEID_GAMEOBJECT;
@@ -224,6 +228,7 @@ class ObjectGuid
         {
             switch(high)
             {
+                case HIGHGUID_MAIL:
                 case HIGHGUID_ITEM:
                 case HIGHGUID_PLAYER:
                 case HIGHGUID_DYNAMICOBJECT:

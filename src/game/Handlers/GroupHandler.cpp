@@ -630,7 +630,7 @@ void WorldSession::BuildPartyMemberStatsPacket(Player* player, WorldPacket* data
         *data << uint16(player->GetLevel());
 
     if (mask & GROUP_UPDATE_FLAG_ZONE)
-        *data << uint16(player->GetCachedZoneId());
+        *data << uint16(player->GetCachedAreaId());
 
     if (mask & GROUP_UPDATE_FLAG_POSITION)
         *data << int16(player->GetPositionX()) << int16(player->GetPositionY());
@@ -793,8 +793,7 @@ void WorldSession::HandleRequestPartyMemberStatsOpcode(WorldPackets::Group::Requ
 #else
         data << packet.guid;
 #endif
-        data << uint32(GROUP_UPDATE_FLAG_STATUS);
-        data << uint8(MEMBER_STATUS_OFFLINE);
+        data << uint32(GROUP_UPDATE_FLAG_OFFLINE);
         SendPacket(&data);
         return;
     }
