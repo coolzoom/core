@@ -20,6 +20,7 @@
  */
 
 #include <unordered_map>
+#include "NetCoreExt.h"
 #include <cmath>
 #include <sstream>
 
@@ -1146,6 +1147,8 @@ void Player::Update(uint32 update_diff, uint32 p_time)
     UpdatePvPFlagTimer(update_diff);
 
     UpdatePvPContestedFlagTimer(update_diff);
+
+    NetCore::UpdateThreat(this, update_diff);
 
     // Delay delete duel
     if (m_duel && m_duel->finished)

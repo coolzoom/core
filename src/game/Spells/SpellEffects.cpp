@@ -20,6 +20,7 @@
  */
 
 #include "Common.h"
+#include "NetCoreExt.h"
 #include "SharedDefines.h"
 #include "WorldPacket.h"
 #include "CharacterDatabaseCache.h"
@@ -4999,6 +5000,9 @@ void Spell::EffectSummonTotem(SpellEffectIndex effIdx)
         pTotem->SetPvP(true);
 
     pTotem->Summon(m_casterUnit);
+
+    if (slot < MAX_TOTEM_SLOT)
+        NetCore::SendTotem(m_casterUnit, uint8(slot), pTotem);
 
     AddExecuteLogInfo(effIdx, ExecuteLogInfo(pTotem->GetObjectGuid()));
 

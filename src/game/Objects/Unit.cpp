@@ -19,6 +19,7 @@
  */
 
 #include "Unit.h"
+#include "NetCoreExt.h"
 #include "Creature.h"
 #include "Pet.h"
 #include "Totem.h"
@@ -5096,11 +5097,12 @@ void Unit::_AddTotem(TotemSlot slot, Totem* totem)
 
 void Unit::_RemoveTotem(Totem* totem)
 {
-    for (auto& guid : m_totemSlot)
+    for (uint8 slot = 0; slot < MAX_TOTEM_SLOT; ++slot)
     {
-        if (guid == totem->GetObjectGuid())
+        if (m_totemSlot[slot] == totem->GetObjectGuid())
         {
-            guid.Clear();
+            m_totemSlot[slot].Clear();
+            NetCore::SendTotem(this, slot, nullptr);
             break;
         }
     }

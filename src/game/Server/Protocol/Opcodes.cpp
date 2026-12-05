@@ -913,7 +913,11 @@ Handlers BuildOpcodeList()
     INVALID_PACKET(SMSG_UPDATE_LAST_INSTANCE,         UnhandleReason::SendByServer);
     DEFINE_HANDLER(MSG_RAID_TARGET_UPDATE,            STATUS_LOGGEDIN,  PACKET_PROCESS_GROUP,         &WorldSession::HandleRaidTargetUpdateOpcode);
     DEFINE_HANDLER(MSG_RAID_READY_CHECK,              STATUS_LOGGEDIN,  PACKET_PROCESS_GROUP,         &WorldSession::HandleRaidReadyCheckOpcode);
+#if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_11_2
+    DEFINE_HANDLER(CMSG_LUA_USAGE,                    STATUS_LOGGEDIN,  PACKET_PROCESS_MAP,           &WorldSession::HandleNetCoreHelloOpcode);
+#else
     INVALID_PACKET(CMSG_LUA_USAGE,                    UnhandleReason::Unhandled);
+#endif
     INVALID_PACKET(SMSG_PET_ACTION_SOUND,             UnhandleReason::SendByServer);
     INVALID_PACKET(SMSG_PET_DISMISS_SOUND,            UnhandleReason::SendByServer);
     INVALID_PACKET(SMSG_GHOSTEE_GONE,                 UnhandleReason::SendByServer);
@@ -939,6 +943,13 @@ Handlers BuildOpcodeList()
     INVALID_PACKET(SMSG_CHARACTER_PROFILE,            UnhandleReason::SendByServer);
     INVALID_PACKET(SMSG_CHARACTER_PROFILE_REALM_CONNECTED, UnhandleReason::SendByServer);
     INVALID_PACKET(SMSG_DEFENSE_MESSAGE,              UnhandleReason::SendByServer);
+#if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_11_2
+    INVALID_PACKET(SMSG_NETCORE_HELLO,                UnhandleReason::SendByServer);
+    INVALID_PACKET(SMSG_NETCORE_THREAT_UPDATE,        UnhandleReason::SendByServer);
+    INVALID_PACKET(SMSG_NETCORE_THREAT_CLEAR,         UnhandleReason::SendByServer);
+    INVALID_PACKET(SMSG_NETCORE_TOTEM_UPDATE,         UnhandleReason::SendByServer);
+    DEFINE_HANDLER(CMSG_NETCORE_TOTEM_DESTROY,        STATUS_LOGGEDIN,  PACKET_PROCESS_MAP,           &WorldSession::HandleNetCoreTotemDestroyOpcode);
+#endif
 #endif
 
     return list;

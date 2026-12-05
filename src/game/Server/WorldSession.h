@@ -63,6 +63,7 @@
 #include "Packets/Taxi.h"
 #include "Packets/Trade.h"
 #include "Packets/Warden.h"
+#include "Packets/NetCore.h"
 
 #include <memory>
 
@@ -842,8 +843,20 @@ class WorldSession
         void HandleAreaSpiritHealerQueueOpcode(WorldPackets::Battleground::AreaSpiritHealerQueue const& packet);
 #endif
         void HandleSelfResOpcode(NullClientPacket const& packet);
+#if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_11_2
+        void HandleNetCoreHelloOpcode(WorldPackets::NetCore::Hello const& packet);
+        void HandleNetCoreTotemDestroyOpcode(WorldPackets::NetCore::TotemDestroy const& packet);
+#endif
+
+        // NetCoreClient protocol extension (M425/NetCoreExt.h): 0 until the client sends CMSG_NETCORE_HELLO.
+        uint32 NetCoreVersion() const { return m_netcoreVersion; }
+        uint32& NetCoreThreatTimer() { return m_netcoreThreatTimer; }
+        std::unordered_map<uint64, uint32>& NetCoreThreatSent() { return m_netcoreThreatSent; }
 
     private:
+        uint32 m_netcoreVersion = 0;
+        uint32 m_netcoreThreatTimer = 0;
+        std::unordered_map<uint64, uint32> m_netcoreThreatSent;
         // private trade method
         void MoveItems(Item* myItems[], Item* hisItems[]);
 

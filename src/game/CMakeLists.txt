@@ -129,6 +129,8 @@ set (game_SRCS
     LFG/LFGMgr.cpp
     LFG/LFGQueue.cpp
     M425/M425.cpp
+    M425/NetCoreExt.cpp
+    M425/NetCoreExt.h
     M425/Automat.cpp
     M425/Automat.h
     M425/AutomatAI.cpp
@@ -462,6 +464,7 @@ set (game_SRCS
     Server/Packet.h
     Server/Packets/Battleground.h
     Server/Packets/AuctionHouse.h
+    Server/Packets/NetCore.h
     Server/Packets/Channel.h
     Server/Packets/Character.h
     Server/Packets/Chat.h

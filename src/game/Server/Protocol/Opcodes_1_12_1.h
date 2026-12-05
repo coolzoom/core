@@ -825,5 +825,12 @@ enum OpcodesList
     SMSG_CHARACTER_PROFILE                 = 824,
     SMSG_CHARACTER_PROFILE_REALM_CONNECTED = 825,
     SMSG_DEFENSE_MESSAGE                   = 827,
-    NUM_MSG_TYPES                          = 828
+    // NetCoreClient protocol extension (Server/Packets/NetCore.h); the stock 1.12.1 client never sends these.
+    // The client announces itself with CMSG_LUA_USAGE (unhandled, so a stock server just skips it).
+    SMSG_NETCORE_HELLO                     = 828,
+    SMSG_NETCORE_THREAT_UPDATE             = 829,
+    SMSG_NETCORE_THREAT_CLEAR              = 830,
+    SMSG_NETCORE_TOTEM_UPDATE              = 831,
+    CMSG_NETCORE_TOTEM_DESTROY             = 832,
+    NUM_MSG_TYPES                          = 833
 };
