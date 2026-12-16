@@ -12,6 +12,7 @@ namespace NetCore
 {
     // Checked once before accepting logins. Stock databases can still serve item-backed balances.
     static bool currencyStore = false;
+    static bool dailyStore = false;
 
     void InitializeCurrencyStore()
     {
@@ -20,11 +21,144 @@ namespace NetCore
             "AND table_name = 'character_netcore_currency'"));
         sLog.Out(LOG_BASIC, LOG_LVL_MINIMAL, "NetCore currencies: Darkmoon tickets from bags, honor ledger %s",
             currencyStore ? "enabled" : "not installed (sql/custom/netcore_currency.sql)");
+        dailyStore = currencyStore && bool(CharacterDatabase.Query(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() "
+            "AND table_name = 'character_netcore_daily'"));
+        sLog.Out(LOG_BASIC, LOG_LVL_MINIMAL, "NetCore daily dungeon currency: %s",
+            dailyStore ? "enabled" : "not installed (sql/custom/netcore_currency.sql)");
     }
 
     bool HasCurrencyStore()
     {
         return currencyStore;
+    }
+
+    bool HasDailyStore() { return dailyStore; }
+
+    void Wallet::Load(std::unique_ptr<QueryResult> rows, std::unique_ptr<QueryResult> daily)
+    {
+        balances.clear();
+        claimed.clear();
+        changed.clear();
+        newClaims.clear();
+        if (rows)
+        {
+            do
+            {
+                Field* fields = rows->Fetch();
+                uint32 const id = fields[0].GetUInt32();
+                uint32 const value = fields[1].GetUInt32();
+                if (id == HONOR_CURRENCY || id == MERCHANT_FAVOR || id == UNDERMINE_REAL)
+                    balances[id] = std::min(value, id == HONOR_CURRENCY ? HONOR_CAP : id == UNDERMINE_REAL ? REAL_CAP : 0x7fffffffu);
+            } while (rows->NextRow());
+        }
+        if (daily)
+        {
+            do
+            {
+                Field* fields = daily->Fetch();
+                claimed[fields[0].GetUInt32()] = fields[1].GetUInt32();
+            } while (daily->NextRow());
+        }
+    }
+
+    // Called inside the same GUID-serialized transaction as inventory or the full character save.
+    void Wallet::Save(uint32 guid)
+    {
+        for (uint32 id : changed)
+            CharacterDatabase.PExecute("INSERT INTO character_netcore_currency (guid,currency,quantity) "
+                "VALUES (%u,%u,%u) ON DUPLICATE KEY UPDATE quantity=%u", guid, id, balances[id], balances[id]);
+        for (uint32 boss : newClaims)
+            CharacterDatabase.PExecute("INSERT INTO character_netcore_daily (guid,boss,claim_day) "
+                "VALUES (%u,%u,%u) ON DUPLICATE KEY UPDATE claim_day=%u", guid, boss, claimed[boss], claimed[boss]);
+        changed.clear();
+        newClaims.clear();
+    }
+
+    uint32 Wallet::Balance(uint32 id) const
+    {
+        auto it = balances.find(id);
+        return it == balances.end() ? 0 : it->second;
+    }
+
+    void Wallet::Credit(uint32 id, uint32 amount, uint32 cap)
+    {
+        if (!currencyStore || !amount || Balance(id) >= cap)
+            return;
+        uint32& value = balances[id];
+        value += std::min(amount, cap - value);
+        changed.insert(id);
+    }
+
+    void Wallet::AddHonor(float cp)
+    {
+        if (std::isfinite(cp) && cp > 0)
+            Credit(HONOR_CURRENCY, uint32(std::min(cp, float(HONOR_CAP))), HONOR_CAP);
+    }
+
+    void Wallet::SpendHonor(uint32 amount)
+    {
+        MANGOS_ASSERT(amount <= Balance(HONOR_CURRENCY));
+        balances[HONOR_CURRENCY] -= amount;
+        changed.insert(HONOR_CURRENCY);
+    }
+
+    void Wallet::RewardQuest(uint32 quest)
+    {
+        // Forever elite supply crates. Only realms actually providing these quests can award them.
+        if (quest == 91903 || quest == 91908)
+            Credit(MERCHANT_FAVOR, quest == 91903 ? 25 : 50, 0x7fffffffu);
+    }
+
+    void Wallet::LootBoss(uint32 entry, uint32 day)
+    {
+        if (!dailyStore || Balance(UNDERMINE_REAL) >= REAL_CAP)
+            return;
+        // Forever 2026_11_29_50, daily boss tracking rows that exist in the 1.12 dungeons.
+        static std::set<uint32> const bosses = {
+            1853, 5709, 5710, 5711, 5712, 5713, 5714, 5715, 5716, 5717, 5719, 5720, 5721, 5722,
+            8443, 8580, 8983, 9017, 9019, 9033, 9156, 9196, 9236, 9237, 9502, 9537, 9568, 9816,
+            9938, 10220, 10268, 10363, 10429, 10430, 10432, 10433, 10435, 10436, 10437, 10438,
+            10439, 10440, 10502, 10503, 10504, 10505, 10506, 10507, 10508, 10516, 10584, 10596,
+            10808, 10811, 10813, 10901, 10997, 11032, 11058, 11143, 11261, 11486, 11487, 11488,
+            11489, 11490, 11492, 11496, 11501, 11622, 13280, 14327, 14354, 14684, 14690, 14695
+        };
+        if (!bosses.count(entry) || claimed[entry] >= day)
+            return;
+        claimed[entry] = day;
+        newClaims.insert(entry);
+        Credit(UNDERMINE_REAL, 1, REAL_CAP);
+    }
+
+    VendorCost GetVendorCost(uint32 version, uint32 vendor, ItemPrototype const& item)
+    {
+        // Alternate v3 prices at the two armor quartermasters. Require the original level and rank.
+        if (version < VENDOR_VERSION || !currencyStore || (vendor != 12792 && vendor != 12777) ||
+            !item.RequiredHonorRank || item.BuyCount != 1)
+            return {};
+        // ItemExtendedCost 11584-92 (upgrade tokens) and 11575-82 (elite armor),
+        // mapped to the 1.12 rare and epic equivalents by slot. Darkspear marks don't exist in 1.12.
+        if (item.Quality == ITEM_QUALITY_RARE)
+        {
+            switch (item.InventoryType)
+            {
+                case INVTYPE_HEAD: case INVTYPE_CHEST: case INVTYPE_ROBE: case INVTYPE_LEGS: return {2650};
+                case INVTYPE_SHOULDERS: case INVTYPE_HANDS: return {2250};
+                case INVTYPE_FEET: return {1500};
+            }
+        }
+        if (item.Quality == ITEM_QUALITY_EPIC)
+        {
+            switch (item.InventoryType)
+            {
+                case INVTYPE_HEAD: return {9000, 20560, 15};
+                case INVTYPE_SHOULDERS: return {6350, 20559, 10};
+                case INVTYPE_CHEST: case INVTYPE_ROBE: return {9350, 20559, 15};
+                case INVTYPE_HANDS: return {7500, 20558, 10};
+                case INVTYPE_LEGS: return {9000, 20558, 15};
+            }
+        }
+        return {};
     }
 
     void UpdateThreat(Player* player, uint32 diff)
@@ -134,18 +268,38 @@ void WorldSession::SendNetCoreCurrencies(bool force)
 
     // Match what a vendor can take from this player's bags. Banked and mailed tickets aren't spendable.
     uint32 const tickets = player->GetItemCount(NetCore::DARKMOON_TICKET_ITEM);
-    uint32 const honor = player->GetHonorMgr().GetHonorCurrency();
-    if (!force && tickets == m_netcoreTickets && honor == m_netcoreHonor)
+    auto const& wallet = player->GetCurrencyWallet();
+    std::array<uint32, 6> values = { tickets, wallet.Balance(NetCore::HONOR_CURRENCY) };
+    if (m_netcoreVersion >= NetCore::VENDOR_VERSION)
+    {
+        auto const& mgr = player->GetHonorMgr();
+        uint32 const rank = mgr.GetRank().rank;
+        float const rp = mgr.GetRankPoints();
+        values[2] = std::isfinite(rp) && rp > 0 ? uint32(std::min(rp, 65000.0f)) : 0u;
+        values[3] = rank > 4 ? std::min(rank - 4, 14u) : 0u;
+        values[4] = wallet.Balance(NetCore::MERCHANT_FAVOR);
+        if (NetCore::HasDailyStore())
+            values[5] = wallet.Balance(NetCore::UNDERMINE_REAL);
+    }
+    if (!force && values == m_netcoreBalances)
         return;
 
-    WorldPacket data(SMSG_NETCORE_CURRENCIES, 17);
-    data << uint8(NetCore::HasCurrencyStore() ? 2 : 1);
+    WorldPacket data(SMSG_NETCORE_CURRENCIES, 49);
+    data << uint8(0);
     data << NetCore::DARKMOON_TICKET_CURRENCY << tickets;
     if (NetCore::HasCurrencyStore())
-        data << NetCore::HONOR_CURRENCY << honor;
+        data << NetCore::HONOR_CURRENCY << values[1];
+    if (m_netcoreVersion >= NetCore::VENDOR_VERSION)
+    {
+        data << NetCore::RANK_POINTS << values[2] << NetCore::PVP_RANK << values[3];
+        if (NetCore::HasCurrencyStore())
+            data << NetCore::MERCHANT_FAVOR << values[4];
+        if (NetCore::HasDailyStore())
+            data << NetCore::UNDERMINE_REAL << values[5];
+    }
+    data.put<uint8>(0, uint8((data.wpos() - 1) / 8));
     SendPacket(&data);
-    m_netcoreTickets = tickets;
-    m_netcoreHonor = honor;
+    m_netcoreBalances = values;
 }
 
 void WorldSession::HandleNetCoreTotemDestroyOpcode(WorldPackets::NetCore::TotemDestroy const& packet)

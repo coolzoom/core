@@ -127,7 +127,9 @@ enum BuyResult
     BUY_ERR_ITEM_SOLD_OUT                       = 7,
     BUY_ERR_CANT_CARRY_MORE                     = 8,
     BUY_ERR_RANK_REQUIRE                        = 11,
-    BUY_ERR_REPUTATION_REQUIRE                  = 12
+    BUY_ERR_REPUTATION_REQUIRE                  = 12,
+    BUY_ERR_NETCORE_HONOR                       = 13,
+    BUY_ERR_NETCORE_MARKS                       = 14
 };
 
 enum SellResult

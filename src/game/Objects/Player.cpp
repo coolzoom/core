@@ -4494,6 +4494,8 @@ void Player::DeleteFromDB(ObjectGuid playerGuid, uint32 accountId, bool updateRe
             CharacterDatabase.PExecute("DELETE FROM `character_gifts` WHERE `guid` = '%u'", lowGuid);
             if (NetCore::HasCurrencyStore())
                 CharacterDatabase.PExecute("DELETE FROM character_netcore_currency WHERE guid = %u", lowGuid);
+            if (NetCore::HasDailyStore())
+                CharacterDatabase.PExecute("DELETE FROM character_netcore_daily WHERE guid = %u", lowGuid);
             CharacterDatabase.PExecute("DELETE FROM `character_homebind` WHERE `guid` = '%u'", lowGuid);
             CharacterDatabase.PExecute("DELETE FROM `character_honor_cp` WHERE `guid` = '%u'", lowGuid);
             CharacterDatabase.PExecute("DELETE FROM `character_instance` WHERE `guid` = '%u'", lowGuid);
@@ -8009,6 +8011,10 @@ void Player::SendLoot(ObjectGuid guid, LootType lootType, Player const* pVictim)
                         permission = OWNER_PERMISSION;
                     else
                         permission = NONE_PERMISSION;
+
+                    if (permission != NONE_PERMISSION && lootType == LOOT_CORPSE && creature->IsDead() &&
+                        creature->GetMap()->IsDungeon() && !creature->lootForSkin)
+                        m_wallet.LootBoss(creature->GetEntry(), sWorld.GetGameDay());
                 }
             }
             break;
@@ -13177,6 +13183,10 @@ void Player::RemoveQuestAtSlot(uint32 slot)
 void Player::RewardQuest(Quest const* pQuest, uint32 reward, WorldObject* questEnder, bool announce)
 {
     uint32 questId = pQuest->GetQuestId();
+    // Haradon uses the same quest IDs. Check the actual Forever crate objective before crediting Favor.
+    if (pQuest->ReqItemCount[0] == 1 && ((questId == 91903 && pQuest->ReqItemId[0] == 248769) ||
+                                       (questId == 91908 && pQuest->ReqItemId[0] == 248774)))
+        m_wallet.RewardQuest(questId);
 
     for (int i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
     {
@@ -14863,7 +14873,8 @@ bool Player::LoadFromDB(ObjectGuid guid, SqlQueryHolder* holder)
 
     m_honorMgr.Load(holder->TakeResult(PLAYER_LOGIN_QUERY_LOADHONORCP));
     if (NetCore::HasCurrencyStore())
-        m_honorMgr.LoadHonorCurrency(holder->TakeResult(PLAYER_LOGIN_QUERY_NETCORE_HONOR));
+        m_wallet.Load(holder->TakeResult(PLAYER_LOGIN_QUERY_NETCORE_BALANCES),
+            NetCore::HasDailyStore() ? holder->TakeResult(PLAYER_LOGIN_QUERY_NETCORE_DAILY) : nullptr);
     _LoadBoundInstances(holder->TakeResult(PLAYER_LOGIN_QUERY_LOADBOUNDINSTANCES));
     _LoadBGData(holder->TakeResult(PLAYER_LOGIN_QUERY_LOADBGDATA));
 
@@ -16624,6 +16635,7 @@ void Player::SaveToDB(bool online, bool force)
     _SaveSkills();
     m_reputationMgr.SaveToDB();
     m_honorMgr.Save();
+    m_wallet.Save(GetGUIDLow());
 
     // Systeme de phasing
     sObjectMgr.SetPlayerWorldMask(GetGUIDLow(), GetWorldMask());
@@ -16661,6 +16673,7 @@ void Player::SaveInventoryAndGoldToDB()
         sLog.Out(LOG_BASIC, LOG_LVL_ERROR, "[PLAYER SAVE] Player %s items are being saved in a transaction that is not serialized with its own GUID... potential dupe avenue", GetGuidStr().c_str());
 
     _SaveInventory();
+    m_wallet.Save(GetGUIDLow());
     SaveGoldToDB();
 
     if (!haveTransaction)
@@ -18570,7 +18583,20 @@ bool Player::BuyItemFromVendor(ObjectGuid vendorGuid, uint32 item, uint8 count, 
     }
 
     // Visibility, including vendor conditions, was validated above.
-    uint32 price  = pProto->BuyPrice * count;
+    auto const cost = NetCore::GetVendorCost(GetSession()->NetCoreVersion(), pCreature->GetEntry(), *pProto);
+    uint32 const honorCost = cost.honor * count;
+    uint32 const markCost = cost.amount * count;
+    if (honorCost > m_wallet.Balance(NetCore::HONOR_CURRENCY))
+    {
+        SendBuyError(BUY_ERR_NETCORE_HONOR, pCreature, item, 0);
+        return false;
+    }
+    if (markCost && !HasItemCount(cost.mark, markCost))
+    {
+        SendBuyError(BUY_ERR_NETCORE_MARKS, pCreature, item, 0);
+        return false;
+    }
+    uint32 price = honorCost ? 0 : pProto->BuyPrice * count;
 
     // reputation discount
     price = uint32(price * GetReputationPriceDiscount(pCreature) + 0.5f);
@@ -18642,6 +18668,18 @@ bool Player::BuyItemFromVendor(ObjectGuid vendorGuid, uint32 item, uint8 count, 
 
     if (!pItem)
         return false;
+
+    // Nothing is debited on inventory, equip or creation failure. Only server-derived costs reach here.
+    if (honorCost)
+    {
+        m_wallet.SpendHonor(honorCost);
+        if (markCost)
+            DestroyItemCount(cost.mark, markCost, true, false, false);
+        SaveInventoryAndGoldToDB();
+#if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_11_2
+        GetSession()->SendNetCoreCurrencies(false);
+#endif
+    }
 
     uint32 new_count = pCreature->UpdateVendorItemCurrentCount(crItem, totalCount);
 
@@ -22041,6 +22079,8 @@ void Player::RewardHonorOnDeath()
                     rewarded.push_back(pl);
 
         uint32 totalRewarded = rewarded.size();
+        if (!totalRewarded)
+            continue;
         float honorRate = itr.second;
         honorRate *= MaNGOS::XP::xp_in_group_rate(totalRewarded, false);
         honorRate /= totalDamage;

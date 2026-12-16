@@ -37,6 +37,7 @@
 #include "GameObjectDefines.h"
 #include "SpellMgr.h"
 #include "HonorMgr.h"
+#include "NetCoreExt.h"
 #include "PlayerTaxi.h"
 #include "MirrorTimer.h"
 
@@ -616,7 +617,8 @@ enum PlayerLoginQueryIndex
     PLAYER_LOGIN_QUERY_LOADSPELLS,
     PLAYER_LOGIN_QUERY_LOADQUESTSTATUS,
     PLAYER_LOGIN_QUERY_LOADHONORCP,
-    PLAYER_LOGIN_QUERY_NETCORE_HONOR,
+    PLAYER_LOGIN_QUERY_NETCORE_BALANCES,
+    PLAYER_LOGIN_QUERY_NETCORE_DAILY,
     PLAYER_LOGIN_QUERY_LOADREPUTATION,
     PLAYER_LOGIN_QUERY_LOADINVENTORY,
     PLAYER_LOGIN_QUERY_LOADITEMLOOT,
@@ -2199,6 +2201,7 @@ class Player final: public Unit
 
     private:
         HonorMgr  m_honorMgr;
+        NetCore::Wallet m_wallet;
         void UpdatePvPFlagTimer(uint32 diff);
         void UpdatePvPContestedFlagTimer(uint32 diff);
     public:
@@ -2228,6 +2231,7 @@ class Player final: public Unit
         void RemoveCityTitle();
 
         HonorMgr&       GetHonorMgr() { return m_honorMgr; }
+        NetCore::Wallet& GetCurrencyWallet() { return m_wallet; }
         HonorMgr const& GetHonorMgr() const { return m_honorMgr; }
 
         /*********************************************************/

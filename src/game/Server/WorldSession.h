@@ -857,8 +857,7 @@ class WorldSession
     private:
         uint32 m_netcoreVersion = 0;
         uint32 m_netcoreThreatTimer = 0;
-        uint32 m_netcoreTickets = 0;
-        uint32 m_netcoreHonor = 0;
+        std::array<uint32, 6> m_netcoreBalances = {};
         std::unordered_map<uint64, uint32> m_netcoreThreatSent;
         // private trade method
         void MoveItems(Item* myItems[], Item* hisItems[]);

@@ -2,10 +2,15 @@
 #define MANGOS_NETCORE_EXT_H
 
 #include "Common.h"
+#include <map>
+#include <set>
+#include <memory>
 
 class Player;
 class Totem;
 class Unit;
+class QueryResult;
+struct ItemPrototype;
 
 // Server side of the NetCoreClient protocol extension (Server/Packets/NetCore.h):
 //   SMSG_NETCORE_HELLO          u32 version the server speaks (reply to CMSG_LUA_USAGE "NCX1", u32 version)
@@ -13,15 +18,50 @@ class Unit;
 //   SMSG_NETCORE_THREAT_CLEAR   packed unit guid: the unit no longer has the player on its threat list
 //   SMSG_NETCORE_TOTEM_UPDATE   u8 slot, u64 totem guid (0 when the slot emptied), u32 duration ms, u32 spell
 //   CMSG_NETCORE_TOTEM_DESTROY  u8 slot (DestroyTotem)
-//   SMSG_NETCORE_CURRENCIES     v2 only: u8 count, count x (u32 CurrencyTypes ID, u32 balance), full snapshot
+//   SMSG_NETCORE_CURRENCIES     v2+: u8 count, count x (u32 CurrencyTypes ID, u32 balance), full snapshot
+//   SMSG_LIST_INVENTORY         v3: optional trailer of u8 count, count x (u8 slot, u32 honor, u32 mark, u32 quantity)
 namespace NetCore
 {
-    uint32 const EXTENSION_VERSION = 2;
+    uint32 const EXTENSION_VERSION = 3;
+    uint32 const VENDOR_VERSION = 3;
     uint32 const CURRENCY_VERSION = 2;
     uint32 const DARKMOON_TICKET_ITEM = 19182;
     uint32 const DARKMOON_TICKET_CURRENCY = 515;
     uint32 const HONOR_CURRENCY = 1792;
     uint32 const HONOR_CAP = 25000; // CurrencyTypes, build 1.60.1.71139
+    uint32 const MERCHANT_FAVOR = 3402;
+    uint32 const RANK_POINTS = 3468;
+    uint32 const UNDERMINE_REAL = 3469;
+    uint32 const PVP_RANK = 3473;
+    uint32 const REAL_CAP = 165;
+
+    struct VendorCost
+    {
+        uint32 honor = 0;
+        uint32 mark = 0;
+        uint32 amount = 0;
+    };
+    VendorCost GetVendorCost(uint32 version, uint32 vendor, ItemPrototype const& item);
+    bool HasDailyStore();
+
+    class Wallet
+    {
+    public:
+        void Load(std::unique_ptr<QueryResult> balances, std::unique_ptr<QueryResult> claims);
+        void Save(uint32 guid);
+        uint32 Balance(uint32 id) const;
+        void AddHonor(float cp);
+        void RewardQuest(uint32 quest);
+        void LootBoss(uint32 entry, uint32 day);
+        void SpendHonor(uint32 amount);
+
+    private:
+        void Credit(uint32 id, uint32 amount, uint32 cap);
+        std::map<uint32, uint32> balances;
+        std::set<uint32> changed;
+        std::map<uint32, uint32> claimed;
+        std::set<uint32> newClaims;
+    };
 
     void InitializeCurrencyStore();
     bool HasCurrencyStore();

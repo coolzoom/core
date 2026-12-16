@@ -160,8 +160,6 @@ class HonorMgr
         void Save();
         void SaveStoredData();
         void Load(std::unique_ptr<QueryResult> result);
-        void LoadHonorCurrency(std::unique_ptr<QueryResult> result);
-        uint32 GetHonorCurrency() const { return m_honorCurrency; }
 
         bool Add(float CP, uint8 type, Unit const* source = nullptr);
         void Update();
@@ -210,8 +208,6 @@ class HonorMgr
 
     private:
         HonorCPMap m_honorCP;
-        uint32 m_honorCurrency = 0;
-        bool m_honorCurrencyChanged = false;
         float m_lastWeekCP;
         float m_rankPoints;
         uint32 m_lastWeekHK;
