@@ -948,6 +948,7 @@ Handlers BuildOpcodeList()
     INVALID_PACKET(SMSG_NETCORE_THREAT_UPDATE,        UnhandleReason::SendByServer);
     INVALID_PACKET(SMSG_NETCORE_THREAT_CLEAR,         UnhandleReason::SendByServer);
     INVALID_PACKET(SMSG_NETCORE_TOTEM_UPDATE,         UnhandleReason::SendByServer);
+    INVALID_PACKET(SMSG_NETCORE_CURRENCIES,           UnhandleReason::SendByServer);
     DEFINE_HANDLER(CMSG_NETCORE_TOTEM_DESTROY,        STATUS_LOGGEDIN,  PACKET_PROCESS_MAP,           &WorldSession::HandleNetCoreTotemDestroyOpcode);
 #endif
 #endif

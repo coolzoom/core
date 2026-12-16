@@ -5,9 +5,28 @@
 #include "WorldPacket.h"
 #include "ThreatManager.h"
 #include "HostileRefManager.h"
+#include "Database/DatabaseEnv.h"
+#include "Log.h"
 
 namespace NetCore
 {
+    // Checked once before accepting logins. Stock databases can still serve item-backed balances.
+    static bool currencyStore = false;
+
+    void InitializeCurrencyStore()
+    {
+        currencyStore = bool(CharacterDatabase.Query(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() "
+            "AND table_name = 'character_netcore_currency'"));
+        sLog.Out(LOG_BASIC, LOG_LVL_MINIMAL, "NetCore currencies: Darkmoon tickets from bags, honor ledger %s",
+            currencyStore ? "enabled" : "not installed (sql/custom/netcore_currency.sql)");
+    }
+
+    bool HasCurrencyStore()
+    {
+        return currencyStore;
+    }
+
     void UpdateThreat(Player* player, uint32 diff)
     {
         WorldSession* session = player->GetSession();
@@ -18,6 +37,9 @@ namespace NetCore
         if (timer < THREAT_UPDATE_INTERVAL)
             return;
         timer = 0;
+#if SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_11_2
+        session->SendNetCoreCurrencies(false);
+#endif
 
         auto& sent = session->NetCoreThreatSent();
         std::unordered_map<uint64, uint32> now;
@@ -96,6 +118,7 @@ void WorldSession::HandleNetCoreHelloOpcode(WorldPackets::NetCore::Hello const& 
     WorldPacket reply(SMSG_NETCORE_HELLO, 4);
     reply << m_netcoreVersion;
     SendPacket(&reply);
+    SendNetCoreCurrencies(true);
     // Totems already down when the client announced itself (a /reload) are resent so its totem bar fills.
     if (Player* player = GetPlayer())
         for (uint8 slot = 0; slot < MAX_TOTEM_SLOT; ++slot)
@@ -103,10 +126,32 @@ void WorldSession::HandleNetCoreHelloOpcode(WorldPackets::NetCore::Hello const& 
                 NetCore::SendTotem(player, slot, totem);
 }
 
+void WorldSession::SendNetCoreCurrencies(bool force)
+{
+    Player* player = GetPlayer();
+    if (m_netcoreVersion < NetCore::CURRENCY_VERSION || !player)
+        return;
+
+    // Match what a vendor can take from this player's bags. Banked and mailed tickets aren't spendable.
+    uint32 const tickets = player->GetItemCount(NetCore::DARKMOON_TICKET_ITEM);
+    uint32 const honor = player->GetHonorMgr().GetHonorCurrency();
+    if (!force && tickets == m_netcoreTickets && honor == m_netcoreHonor)
+        return;
+
+    WorldPacket data(SMSG_NETCORE_CURRENCIES, 17);
+    data << uint8(NetCore::HasCurrencyStore() ? 2 : 1);
+    data << NetCore::DARKMOON_TICKET_CURRENCY << tickets;
+    if (NetCore::HasCurrencyStore())
+        data << NetCore::HONOR_CURRENCY << honor;
+    SendPacket(&data);
+    m_netcoreTickets = tickets;
+    m_netcoreHonor = honor;
+}
+
 void WorldSession::HandleNetCoreTotemDestroyOpcode(WorldPackets::NetCore::TotemDestroy const& packet)
 {
     Player* player = GetPlayer();
-    if (!player || packet.slot >= MAX_TOTEM_SLOT)
+    if (!NetCoreVersion() || !player || packet.slot >= MAX_TOTEM_SLOT)
         return;
     if (Totem* totem = player->GetTotem(TotemSlot(packet.slot)))
         totem->UnSummon();

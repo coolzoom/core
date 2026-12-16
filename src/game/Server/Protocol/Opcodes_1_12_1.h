@@ -832,5 +832,6 @@ enum OpcodesList
     SMSG_NETCORE_THREAT_CLEAR              = 830,
     SMSG_NETCORE_TOTEM_UPDATE              = 831,
     CMSG_NETCORE_TOTEM_DESTROY             = 832,
-    NUM_MSG_TYPES                          = 833
+    SMSG_NETCORE_CURRENCIES                = 833,
+    NUM_MSG_TYPES                          = 834
 };

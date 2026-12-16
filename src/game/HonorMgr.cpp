@@ -4,6 +4,7 @@
 
 #include "Formulas.h"
 #include "HonorMgr.h"
+#include "NetCoreExt.h"
 #include "Language.h"
 #include "World.h"
 #include "Creature.h"
@@ -707,6 +708,15 @@ void HonorMgr::Save()
     if (!m_owner)
         return;
 
+    // Part of the same character save transaction as the original honor records.
+    if (m_honorCurrencyChanged)
+    {
+        CharacterDatabase.PExecute("INSERT INTO character_netcore_currency (guid, currency, quantity) "
+            "VALUES (%u, %u, %u) ON DUPLICATE KEY UPDATE quantity = %u",
+            m_owner->GetGUIDLow(), NetCore::HONOR_CURRENCY, m_honorCurrency, m_honorCurrency);
+        m_honorCurrencyChanged = false;
+    }
+
     HonorCPMap tempCP;
 
     for (auto& honorCP : m_honorCP)
@@ -761,6 +771,12 @@ void HonorMgr::SaveStoredData()
             "`honor_last_week_hk` = %u, `honor_last_week_cp` = %.1f, `honor_stored_hk` = %u, `honor_stored_dk` = %u WHERE `guid` = %u",
             finiteAlways(m_rankPoints), m_standing, m_highestRank.rank, m_lastWeekHK,
             finiteAlways(m_lastWeekCP), m_storedHK, m_storedDK, m_owner->GetGUIDLow());
+}
+
+void HonorMgr::LoadHonorCurrency(std::unique_ptr<QueryResult> result)
+{
+    m_honorCurrency = result ? std::min(result->Fetch()[0].GetUInt32(), NetCore::HONOR_CAP) : 0;
+    m_honorCurrencyChanged = false;
 }
 
 void HonorMgr::Load(std::unique_ptr<QueryResult> result)
@@ -833,6 +849,18 @@ bool HonorMgr::Add(float cp, uint8 type, Unit const* source)
     }
 
     m_honorCP.push_back(honorCP);
+
+    // Credit new awards only. Loading historical CP or recalculating a weekly rank must never mint honor.
+    if (NetCore::HasCurrencyStore() && type != DISHONORABLE && cp > 0 && std::isfinite(cp))
+    {
+        uint32 const room = NetCore::HONOR_CAP - m_honorCurrency;
+        uint32 const gain = uint32(std::min(cp, float(room)));
+        if (gain)
+        {
+            m_honorCurrency += gain;
+            m_honorCurrencyChanged = true;
+        }
+    }
 
     SendPVPCredit(realSource, honor);
 

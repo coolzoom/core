@@ -839,6 +839,9 @@ void WorldSession::LogoutPlayer(bool Save)
 #endif
 
         SetPlayer(nullptr);                                    // deleted in Remove/DeleteFromWorld call
+        m_netcoreVersion = 0;
+        m_netcoreThreatTimer = 0;
+        m_netcoreThreatSent.clear();
 
         // Send the 'logout complete' packet to the client
         SendPacket(std::make_unique<WorldPackets::Misc::LogoutComplete>());
