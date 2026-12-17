@@ -776,9 +776,9 @@ void WorldSession::SendListInventory(ObjectGuid vendorguid, uint8 menu_type)
                 ++count;
 
                 // reputation discount
-                auto const cost = NetCore::GetVendorCost(NetCoreVersion(), pCreature->GetEntry(), *pProto);
-                uint32 price = cost.honor ? 0 : uint32(pProto->BuyPrice * discountMod + 0.5f);
-                if (cost.honor)
+                auto const cost = NetCore::GetVendorCost(NetCoreVersion(), pCreature->GetEntry(), *pProto, crItem->itemflags);
+                uint32 price = cost.price ? 0 : uint32(pProto->BuyPrice * discountMod + 0.5f);
+                if (cost.price)
                     costs.emplace_back(count, cost);
 
                 data << uint32(count);
@@ -807,7 +807,12 @@ void WorldSession::SendListInventory(ObjectGuid vendorguid, uint8 menu_type)
     {
         data << uint8(costs.size());
         for (auto const& row : costs)
-            data << row.first << row.second.honor << row.second.mark << row.second.amount;
+        {
+            data << row.first;
+            if (NetCoreVersion() >= NetCore::MULTI_CURRENCY_VERSION)
+                data << row.second.currency;
+            data << row.second.price << row.second.mark << row.second.amount;
+        }
     }
     SendPacket(&data);
 }

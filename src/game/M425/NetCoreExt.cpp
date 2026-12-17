@@ -13,6 +13,7 @@ namespace NetCore
     // Checked once before accepting logins. Stock databases can still serve item-backed balances.
     static bool currencyStore = false;
     static bool dailyStore = false;
+    static std::map<std::pair<uint32, uint32>, VendorCost> vendorCosts;
 
     void InitializeCurrencyStore()
     {
@@ -26,6 +27,27 @@ namespace NetCore
             "AND table_name = 'character_netcore_daily'"));
         sLog.Out(LOG_BASIC, LOG_LVL_MINIMAL, "NetCore daily dungeon currency: %s",
             dailyStore ? "enabled" : "not installed (sql/custom/netcore_currency.sql)");
+
+        vendorCosts.clear();
+        if (!WorldDatabase.Query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() "
+                                 "AND table_name = 'netcore_vendor_cost'"))
+            return;
+        if (auto rows = WorldDatabase.Query("SELECT entry,item,currency,price FROM netcore_vendor_cost"))
+        {
+            do
+            {
+                Field* row = rows->Fetch();
+                uint32 const id = row[2].GetUInt32();
+                uint32 const price = row[3].GetUInt32();
+                // Only spendable balances. A purchase can request up to 255 lots.
+                if (!price || price > 0x7fffffffu / 255 ||
+                    !(id == DARKMOON_TICKET_CURRENCY || (currencyStore && (id == HONOR_CURRENCY || id == MERCHANT_FAVOR)) ||
+                      (dailyStore && id == UNDERMINE_REAL)))
+                    continue;
+                vendorCosts[{row[0].GetUInt32(), row[1].GetUInt32()}] = {price, 0, 0, id};
+            } while (rows->NextRow());
+        }
+        sLog.Out(LOG_BASIC, LOG_LVL_MINIMAL, "NetCore currency vendor prices: %u", uint32(vendorCosts.size()));
     }
 
     bool HasCurrencyStore()
@@ -96,18 +118,28 @@ namespace NetCore
             Credit(HONOR_CURRENCY, uint32(std::min(cp, float(HONOR_CAP))), HONOR_CAP);
     }
 
-    void Wallet::SpendHonor(uint32 amount)
+    void Wallet::Spend(uint32 currency, uint32 amount)
     {
-        MANGOS_ASSERT(amount <= Balance(HONOR_CURRENCY));
-        balances[HONOR_CURRENCY] -= amount;
-        changed.insert(HONOR_CURRENCY);
+        MANGOS_ASSERT(amount <= Balance(currency));
+        balances[currency] -= amount;
+        changed.insert(currency);
     }
 
-    void Wallet::RewardQuest(uint32 quest)
+    uint32 CrateReward(uint32 quest, uint32 item, uint32 count)
     {
-        // Forever elite supply crates. Only realms actually providing these quests can award them.
-        if (quest == 91903 || quest == 91908)
-            Credit(MERCHANT_FAVOR, quest == 91903 ? 25 : 50, 0x7fffffffu);
+        // Haradon already owns 91899..91908. Accept either numbering only with the
+        // corresponding sealed crate. Five grades, then the five double-value grades.
+        if (count != 1 || item < 248765 || item > 248774)
+            return 0;
+        uint32 const index = item - 248765;
+        if (quest != 91899 + index && quest != 59140 + index)
+            return 0;
+        return (index % 5 + 1) * (index < 5 ? 5 : 10);
+    }
+
+    void Wallet::RewardQuest(uint32 quest, uint32 item, uint32 count)
+    {
+        Credit(MERCHANT_FAVOR, CrateReward(quest, item, count), 0x7fffffffu);
     }
 
     void Wallet::LootBoss(uint32 entry, uint32 day)
@@ -130,8 +162,15 @@ namespace NetCore
         Credit(UNDERMINE_REAL, 1, REAL_CAP);
     }
 
-    VendorCost GetVendorCost(uint32 version, uint32 vendor, ItemPrototype const& item)
+    VendorCost GetVendorCost(uint32 version, uint32 vendor, ItemPrototype const& item, uint32 flags)
     {
+        if (flags & VENDOR_ITEM_FLAG_NETCORE_COST)
+        {
+            if (version < MULTI_CURRENCY_VERSION || item.ItemId == DARKMOON_TICKET_ITEM)
+                return {};
+            auto const it = vendorCosts.find({vendor, item.ItemId});
+            return it == vendorCosts.end() ? VendorCost{} : it->second;
+        }
         // Alternate v3 prices at the two armor quartermasters. Require the original level and rank.
         if (version < VENDOR_VERSION || !currencyStore || (vendor != 12792 && vendor != 12777) ||
             !item.RequiredHonorRank || item.BuyCount != 1)

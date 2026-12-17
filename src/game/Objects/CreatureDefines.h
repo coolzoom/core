@@ -586,6 +586,7 @@ enum VendorItemFlags
 {
     VENDOR_ITEM_FLAG_RANDOM_RESTOCK   = 0x01,
     VENDOR_ITEM_FLAG_DYNAMIC_RESTOCK  = 0x02,
+    VENDOR_ITEM_FLAG_NETCORE_COST     = 0x04, // Requires a loaded netcore_vendor_cost and NCX1 v4
 };
 
 typedef std::vector<VendorItemCount> VendorItemCounts;

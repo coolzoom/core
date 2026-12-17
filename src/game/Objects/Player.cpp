@@ -13183,10 +13183,7 @@ void Player::RemoveQuestAtSlot(uint32 slot)
 void Player::RewardQuest(Quest const* pQuest, uint32 reward, WorldObject* questEnder, bool announce)
 {
     uint32 questId = pQuest->GetQuestId();
-    // Haradon uses the same quest IDs. Check the actual Forever crate objective before crediting Favor.
-    if (pQuest->ReqItemCount[0] == 1 && ((questId == 91903 && pQuest->ReqItemId[0] == 248769) ||
-                                       (questId == 91908 && pQuest->ReqItemId[0] == 248774)))
-        m_wallet.RewardQuest(questId);
+    m_wallet.RewardQuest(questId, pQuest->ReqItemId[0], pQuest->ReqItemCount[0]);
 
     for (int i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
     {
@@ -13411,6 +13408,8 @@ bool Player::SatisfyQuestSkill(Quest const* qInfo, bool msg) const
 
 bool Player::SatisfyQuestCondition(Quest const* qInfo, bool msg) const
 {
+    if (!NetCore::HasCurrencyStore() && NetCore::CrateReward(qInfo->GetQuestId(), qInfo->ReqItemId[0], qInfo->ReqItemCount[0]))
+        return false;
     if (uint32 conditionId = qInfo->GetRequiredCondition())
     {
         bool result = IsConditionSatisfied(conditionId, this, GetMap(), nullptr, CONDITION_FROM_QUEST);
@@ -18463,6 +18462,12 @@ bool Player::IsVendorItemVisible(Creature* vendor, VendorItem const* vendorItem,
     if (!vendor || !vendorItem || !itemProto)
         return false;
 
+    // Both listing and direct purchases pass through this gate. A missing currency price
+    // must never expose an item for its base gold price, even in GM mode.
+    if ((vendorItem->itemflags & VENDOR_ITEM_FLAG_NETCORE_COST) &&
+        (!GetSession() || !NetCore::GetVendorCost(GetSession()->NetCoreVersion(), vendor->GetEntry(), *itemProto, vendorItem->itemflags).price))
+        return false;
+
     if (IsGameMaster())
         return true;
 
@@ -18583,12 +18588,15 @@ bool Player::BuyItemFromVendor(ObjectGuid vendorGuid, uint32 item, uint8 count, 
     }
 
     // Visibility, including vendor conditions, was validated above.
-    auto const cost = NetCore::GetVendorCost(GetSession()->NetCoreVersion(), pCreature->GetEntry(), *pProto);
-    uint32 const honorCost = cost.honor * count;
+    auto const cost = NetCore::GetVendorCost(GetSession()->NetCoreVersion(), pCreature->GetEntry(), *pProto, crItem->itemflags);
+    uint32 const currencyCost = cost.price * count;
+    bool const tickets = cost.currency == NetCore::DARKMOON_TICKET_CURRENCY;
     uint32 const markCost = cost.amount * count;
-    if (honorCost > m_wallet.Balance(NetCore::HONOR_CURRENCY))
+    if (currencyCost && (tickets ? !HasItemCount(NetCore::DARKMOON_TICKET_ITEM, currencyCost)
+                                : currencyCost > m_wallet.Balance(cost.currency)))
     {
-        SendBuyError(BUY_ERR_NETCORE_HONOR, pCreature, item, 0);
+        SendBuyError(cost.currency == NetCore::HONOR_CURRENCY ? BUY_ERR_NETCORE_HONOR : BUY_ERR_NETCORE_CURRENCY,
+                     pCreature, item, 0);
         return false;
     }
     if (markCost && !HasItemCount(cost.mark, markCost))
@@ -18596,7 +18604,7 @@ bool Player::BuyItemFromVendor(ObjectGuid vendorGuid, uint32 item, uint8 count, 
         SendBuyError(BUY_ERR_NETCORE_MARKS, pCreature, item, 0);
         return false;
     }
-    uint32 price = honorCost ? 0 : pProto->BuyPrice * count;
+    uint32 price = currencyCost ? 0 : pProto->BuyPrice * count;
 
     // reputation discount
     price = uint32(price * GetReputationPriceDiscount(pCreature) + 0.5f);
@@ -18670,9 +18678,12 @@ bool Player::BuyItemFromVendor(ObjectGuid vendorGuid, uint32 item, uint8 count, 
         return false;
 
     // Nothing is debited on inventory, equip or creation failure. Only server-derived costs reach here.
-    if (honorCost)
+    if (currencyCost)
     {
-        m_wallet.SpendHonor(honorCost);
+        if (tickets)
+            DestroyItemCount(NetCore::DARKMOON_TICKET_ITEM, currencyCost, true, false, false);
+        else
+            m_wallet.Spend(cost.currency, currencyCost);
         if (markCost)
             DestroyItemCount(cost.mark, markCost, true, false, false);
         SaveInventoryAndGoldToDB();

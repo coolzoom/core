@@ -20,9 +20,11 @@ struct ItemPrototype;
 //   CMSG_NETCORE_TOTEM_DESTROY  u8 slot (DestroyTotem)
 //   SMSG_NETCORE_CURRENCIES     v2+: u8 count, count x (u32 CurrencyTypes ID, u32 balance), full snapshot
 //   SMSG_LIST_INVENTORY         v3: optional trailer of u8 count, count x (u8 slot, u32 honor, u32 mark, u32 quantity)
+//                               v4: u8 count, count x (u8 slot, u32 currency, u32 price, u32 mark, u32 quantity)
 namespace NetCore
 {
-    uint32 const EXTENSION_VERSION = 3;
+    uint32 const EXTENSION_VERSION = 4;
+    uint32 const MULTI_CURRENCY_VERSION = 4;
     uint32 const VENDOR_VERSION = 3;
     uint32 const CURRENCY_VERSION = 2;
     uint32 const DARKMOON_TICKET_ITEM = 19182;
@@ -37,11 +39,13 @@ namespace NetCore
 
     struct VendorCost
     {
-        uint32 honor = 0;
+        uint32 price = 0;
         uint32 mark = 0;
         uint32 amount = 0;
+        uint32 currency = HONOR_CURRENCY;
     };
-    VendorCost GetVendorCost(uint32 version, uint32 vendor, ItemPrototype const& item);
+    VendorCost GetVendorCost(uint32 version, uint32 vendor, ItemPrototype const& item, uint32 flags = 0);
+    uint32 CrateReward(uint32 quest, uint32 item, uint32 count);
     bool HasDailyStore();
 
     class Wallet
@@ -51,9 +55,9 @@ namespace NetCore
         void Save(uint32 guid);
         uint32 Balance(uint32 id) const;
         void AddHonor(float cp);
-        void RewardQuest(uint32 quest);
+        void RewardQuest(uint32 quest, uint32 item, uint32 count);
         void LootBoss(uint32 entry, uint32 day);
-        void SpendHonor(uint32 amount);
+        void Spend(uint32 currency, uint32 amount);
 
     private:
         void Credit(uint32 id, uint32 amount, uint32 cap);

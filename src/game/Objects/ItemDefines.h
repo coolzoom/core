@@ -129,7 +129,8 @@ enum BuyResult
     BUY_ERR_RANK_REQUIRE                        = 11,
     BUY_ERR_REPUTATION_REQUIRE                  = 12,
     BUY_ERR_NETCORE_HONOR                       = 13,
-    BUY_ERR_NETCORE_MARKS                       = 14
+    BUY_ERR_NETCORE_MARKS                       = 14,
+    BUY_ERR_NETCORE_CURRENCY                    = 15
 };
 
 enum SellResult

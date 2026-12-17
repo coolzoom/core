@@ -1,4 +1,6 @@
--- Removes everything sql/custom/m160 added. The DBC rows (ChrRaces 95/96, CharBaseInfo) are
+-- Removes map and race data from 00_maps and 10_races only. Restore the pre-install
+-- world backup before reverting the NCX1 v4 server if 20/21 were installed.
+-- The DBC rows (ChrRaces 95/96, CharBaseInfo) are
 -- restored from the .bak copies contrib/m160/add_races_dbc.py leaves next to the files.
 
 DELETE FROM `map_template` WHERE `entry` BETWEEN 2700 AND 3200;
