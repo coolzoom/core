@@ -7,6 +7,8 @@
 #include <memory>
 
 class Player;
+class Item;
+class SpellCastTargets;
 class Totem;
 class Unit;
 class QueryResult;
@@ -23,7 +25,10 @@ struct ItemPrototype;
 //                               v4: u8 count, count x (u8 slot, u32 currency, u32 price, u32 mark, u32 quantity)
 namespace NetCore
 {
-    uint32 const EXTENSION_VERSION = 4;
+    // v5 hello appends the stock-crate catalogue, supplied only by an equipped realm.
+    uint32 const EXTENSION_VERSION = 5;
+    uint32 const CRATE_VERSION = 5;
+    bool UseCrate(Player* player, Item* source, uint8 spellSlot, SpellCastTargets const& targets);
     uint32 const MULTI_CURRENCY_VERSION = 4;
     uint32 const VENDOR_VERSION = 3;
     uint32 const CURRENCY_VERSION = 2;

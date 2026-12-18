@@ -49,6 +49,9 @@ void WorldSession::HandleUseItemOpcode(WorldPackets::Spell::UseItem const& packe
         return;
     }
 
+    if (NetCore::UseCrate(_player, pItem, packet.spellSlot, packet.targets))
+        return;
+
     if (packet.spellSlot >= MAX_ITEM_PROTO_SPELLS ||
         proto->Spells[packet.spellSlot].SpellId == 0 ||
         proto->Spells[packet.spellSlot].SpellTrigger != ITEM_SPELLTRIGGER_ON_USE)

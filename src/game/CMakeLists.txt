@@ -129,6 +129,8 @@ set (game_SRCS
     LFG/LFGMgr.cpp
     LFG/LFGQueue.cpp
     M425/M425.cpp
+    M425/NetCoreCrates.cpp
+    M425/NetCoreCrates.h
     M425/NetCoreExt.cpp
     M425/NetCoreExt.h
     M425/Automat.cpp

@@ -1,4 +1,5 @@
 #include "NetCoreExt.h"
+#include "NetCoreCrates.h"
 #include "Player.h"
 #include "Totem.h"
 #include "WorldSession.h"
@@ -28,6 +29,7 @@ namespace NetCore
         sLog.Out(LOG_BASIC, LOG_LVL_MINIMAL, "NetCore daily dungeon currency: %s",
             dailyStore ? "enabled" : "not installed (sql/custom/netcore_currency.sql)");
 
+        InitializeCrates();
         vendorCosts.clear();
         if (!WorldDatabase.Query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() "
                                  "AND table_name = 'netcore_vendor_cost'"))
@@ -166,14 +168,20 @@ namespace NetCore
     {
         if (flags & VENDOR_ITEM_FLAG_NETCORE_COST)
         {
-            if (version < MULTI_CURRENCY_VERSION || item.ItemId == DARKMOON_TICKET_ITEM)
+            if (version < MULTI_CURRENCY_VERSION || item.ItemId == DARKMOON_TICKET_ITEM ||
+                (item.ItemId == FORGED_RECEIPT && (version < CRATE_VERSION || !HasCrates())))
                 return {};
             auto const it = vendorCosts.find({vendor, item.ItemId});
             return it == vendorCosts.end() ? VendorCost{} : it->second;
         }
-        // Alternate v3 prices at the two armor quartermasters. Require the original level and rank.
-        if (version < VENDOR_VERSION || !currencyStore || (vendor != 12792 && vendor != 12777) ||
-            !item.RequiredHonorRank || item.BuyCount != 1)
+        if (version < VENDOR_VERSION || !currencyStore || !item.RequiredHonorRank || item.BuyCount != 1)
+            return {};
+
+        // ItemExtendedCost 11594, corresponding rank 14 two-handed weapons in 1.12.
+        if (version >= MULTI_CURRENCY_VERSION && (vendor == 12782 || vendor == 14581) &&
+            item.InventoryType == INVTYPE_2HWEAPON && item.Quality == ITEM_QUALITY_EPIC && item.RequiredHonorRank == 18)
+            return {22500, 20560, 20};
+        if (vendor != 12792 && vendor != 12777)
             return {};
         // ItemExtendedCost 11584-92 (upgrade tokens) and 11575-82 (elite armor),
         // mapped to the 1.12 rare and epic equivalents by slot. Darkspear marks don't exist in 1.12.
@@ -290,6 +298,8 @@ void WorldSession::HandleNetCoreHelloOpcode(WorldPackets::NetCore::Hello const& 
     m_netcoreThreatSent.clear();
     WorldPacket reply(SMSG_NETCORE_HELLO, 4);
     reply << m_netcoreVersion;
+    if (m_netcoreVersion >= NetCore::CRATE_VERSION)
+        NetCore::WriteCrates(reply);
     SendPacket(&reply);
     SendNetCoreCurrencies(true);
     // Totems already down when the client announced itself (a /reload) are resent so its totem bar fills.
